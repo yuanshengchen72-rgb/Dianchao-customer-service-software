@@ -86,6 +86,27 @@ public class InboxServiceTests
     }
 
     [Fact]
+    public void StaleCloseEventDoesNotClearNewerBuyerMessage()
+    {
+        var inbox = new InboxService([]);
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 60));
+        inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddSeconds(30), "close-1"));  // 迟到的旧关闭事件
+        var shop = Assert.Single(inbox.Waiting());
+        Assert.Equal(T0.AddSeconds(60), shop.OldestWaiting);
+    }
+
+    [Fact]
+    public void DuplicateCloseEventIsIgnored()
+    {
+        var inbox = new InboxService([]);
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0));
+        Assert.Equal(["s1"], inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddSeconds(30), "close-1")));
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 40));
+        Assert.Empty(inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddSeconds(30), "close-1")));
+        Assert.Single(inbox.Waiting());
+    }
+
+    [Fact]
     public void DuplicatePushIsCountedOnce()
     {
         var inbox = new InboxService([]);

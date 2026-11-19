@@ -14,7 +14,8 @@ public sealed record ChatMessageEvent(string ShopId, string Conversation, string
     string Nickname, string Preview, int MsgType, DateTimeOffset At, string Ticket) : FeigeEvent(ShopId, At);
 
 /// <param name="Reason">如 "timeout"（超时关闭）、"transfer"（转接）、"closed"。</param>
-public sealed record ConversationEndedEvent(string ShopId, string Conversation, string Reason, DateTimeOffset At) : FeigeEvent(ShopId, At);
+/// <param name="EventId">关闭消息的服务端 ID，用于去重；未知时为空。</param>
+public sealed record ConversationEndedEvent(string ShopId, string Conversation, string Reason, DateTimeOffset At, string EventId = "") : FeigeEvent(ShopId, At);
 
 /// <param name="MaybeMissed">断开超过 30 秒后重连：期间的消息可能没收到。</param>
 public sealed record ShopStatusEvent(string ShopId, string ShopName, string Agent, ShopConnState State,

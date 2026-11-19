@@ -103,9 +103,14 @@ public sealed class InboxService
             }
             case ConversationEndedEvent end:
             {
+                // 只清除关闭时间之前的买家消息（迟到的旧关闭事件不能清掉之后的新消息），并按 ID 去重
                 var c = GetConv(end.ShopId, end.Conversation);
-                if (c.Pending.Count == 0) return [];
-                Clear(c);
+                if (end.EventId != "" && !c.MarkSeen(end.EventId)) return [];
+                if (c.LastReplyAt is null || end.At > c.LastReplyAt) c.LastReplyAt = end.At;
+                var removed = c.Pending.RemoveAll(t => t <= end.At);
+                if (removed == 0) return [];
+                if (c.Pending.Count == 0) c.Flag = "";
+                dirty.Add((c.ShopId, c.ConvId));
                 return [end.ShopId];
             }
             case ShopStatusEvent s when s.MaybeMissed:

@@ -34,7 +34,8 @@ public static class PushParser
                 if (conv is "" or "0" || !ext.ContainsKey("close_type")) return [];
                 var reason = ext.GetValueOrDefault("end_scene_type") == "6" ? "timeout" : "closed";
                 var closedAt = DateTimeOffset.FromUnixTimeMilliseconds((long)(msg.First(10)?.Varint ?? 0));
-                return [new ConversationEndedEvent(shopId, conv, reason, closedAt)];
+                var closeId = ext.GetValueOrDefault("s:server_message_id") is { Length: > 0 } cid ? cid : msg.First(3)?.Varint.ToString() ?? "";
+                return [new ConversationEndedEvent(shopId, conv, reason, closedAt, closeId)];
             }
             var id = ext.GetValueOrDefault("s:server_message_id") is { Length: > 0 } sid ? sid : msg.First(3)?.Varint.ToString() ?? "";
             if (conv is "" or "0" || id == "") return [];
