@@ -62,7 +62,7 @@ internal sealed class PagePool
     public bool IsLoaded(string shopId) => pages.TryGetValue(shopId, out var p) && p.Ready.Task.IsCompletedSuccessfully;
     public bool IsOpen(string shopId) => pages.ContainsKey(shopId);
 
-    private Task<CoreWebView2Environment> Environment()
+    public Task<CoreWebView2Environment> Environment()
     {
         if (environment != null) return environment;
         // 调试端口只在开发时由环境变量开启，安装版不带
