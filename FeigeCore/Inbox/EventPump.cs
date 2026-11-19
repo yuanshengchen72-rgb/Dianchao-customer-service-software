@@ -1,0 +1,91 @@
+using System.Threading.Channels;
+using FeigeCore.Store;
+
+namespace FeigeCore.Inbox;
+
+public static class EventChannel
+{
+    /// <summary>所有店铺共用的事件通道：有界 10 000，满了让写入方等待（不丢事件），单个读取方。</summary>
+    public static Channel<FeigeEvent> Create() => Channel.CreateBounded<FeigeEvent>(new BoundedChannelOptions(10_000)
+    {
+        FullMode = BoundedChannelFullMode.Wait,
+        SingleReader = true,
+    });
+}
+
+/// <summary>
+/// 单消费者事件泵：按批（时间窗口或条数先到为准）更新收件箱和数据库，再通知界面一次。
+/// 处理期间对 <see cref="InboxService"/> 实例加锁；界面读取收件箱时也要 lock 同一个实例。
+/// </summary>
+public sealed class EventPump(ChannelReader<FeigeEvent> reader, InboxService inbox, ConversationRepository convs,
+    MessageRepository msgs, TimeSpan batchWindow, int batchSize, Action<string> log)
+{
+    /// <summary>受影响的店铺、本批新收到的买家消息。在后台线程触发。</summary>
+    public event Action<IReadOnlyCollection<string>, IReadOnlyList<ChatMessageEvent>>? Changed;
+
+    public async Task RunAsync(CancellationToken ct)
+    {
+        var batch = new List<FeigeEvent>(batchSize);
+        while (await reader.WaitToReadAsync(ct))
+        {
+            batch.Clear();
+            var deadline = DateTime.UtcNow + batchWindow;
+            while (batch.Count < batchSize)
+            {
+                if (reader.TryRead(out var e)) { batch.Add(e); continue; }
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero) break;
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                wait.CancelAfter(remaining);
+                try { if (!await reader.WaitToReadAsync(wait.Token)) break; }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }
+            }
+            Process(batch);
+        }
+    }
+
+    private void Process(List<FeigeEvent> batch)
+    {
+        var affected = new HashSet<string>();
+        var buyers = new List<ChatMessageEvent>();
+        var db = convs;
+        lock (inbox)
+        {
+            foreach (var e in batch)
+            {
+                try
+                {
+                    Validate(e);
+                    var shops = inbox.Apply(e);
+                    if (e is ChatMessageEvent m && m.Sender is SenderKind.Buyer or SenderKind.HumanAgent or SenderKind.Automatic)
+                    {
+                        msgs.Add(m.ShopId, m.Conversation, m.ServerMessageId, m.Sender.ToString(), m.Preview, m.At);
+                        if (m.Sender == SenderKind.Buyer && shops.Count > 0) buyers.Add(m);
+                    }
+                    affected.UnionWith(shops);
+                }
+                catch (Exception ex)
+                {
+                    log($"事件处理失败（{e.GetType().Name} 店铺 {e.ShopId}）：{ex.Message}");
+                }
+            }
+            // 逐行保存：一行失败不影响其他店铺
+            foreach (var row in inbox.Dirty())
+            {
+                try { db.Upsert(row); }
+                catch (Exception ex) { log($"保存会话状态失败（店铺 {row.ShopId}）：{ex.Message}"); }
+            }
+        }
+        if (affected.Count > 0 || buyers.Count > 0) Changed?.Invoke(affected, buyers);
+    }
+
+    /// <summary>格式不完整的事件整条丢弃（不进入收件箱），避免污染状态。</summary>
+    private static void Validate(FeigeEvent e)
+    {
+        if (string.IsNullOrEmpty(e.ShopId)) throw new InvalidDataException("缺少店铺 ID");
+        if (e is ChatMessageEvent m && (m.Conversation is null or "" || m.ServerMessageId is null or "" || m.Nickname is null || m.Preview is null || m.Ticket is null))
+            throw new InvalidDataException("消息字段不完整");
+        if (e is ConversationEndedEvent c && c.Conversation is null or "")
+            throw new InvalidDataException("缺少会话 ID");
+    }
+}
