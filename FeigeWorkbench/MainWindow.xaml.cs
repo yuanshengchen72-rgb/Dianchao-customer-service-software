@@ -184,6 +184,7 @@ public partial class MainWindow : Window
     {
         if (loading || sessions == null) return;
         var states = sessions.States;
+        var agentStatuses = sessions.AgentStatuses;
         var now = DateTimeOffset.Now;
         long? group = (GroupPicker.SelectedItem as GroupRow)?.Id;
         List<(ShopRow Row, ShopInbox? Info)> list;
@@ -200,7 +201,8 @@ public partial class MainWindow : Window
         foreach (var (row, info) in list)
         {
             if (!rowById.TryGetValue(row.ShopId, out var vm)) rowById[row.ShopId] = vm = new ShopRowViewModel(row.ShopId);
-            vm.Update(row, info, states.TryGetValue(row.ShopId, out var st) ? st : null, pages?.IsLoaded(row.ShopId) == true, now);
+            vm.Update(row, info, states.TryGetValue(row.ShopId, out var st) ? st : null,
+                agentStatuses.TryGetValue(row.ShopId, out var ag) ? ag : null, pages?.IsLoaded(row.ShopId) == true, now);
             ordered.Add(vm);
         }
         if (!rows.SequenceEqual(ordered))
@@ -263,6 +265,8 @@ public partial class MainWindow : Window
         if (GroupBar == null) return;
         GroupBar.Visibility = view == NavView.Groups ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = view == NavView.Settings ? Visibility.Visible : Visibility.Collapsed;
+        // 官方页面是原生浏览器窗口，总是画在 WPF 内容之上；显示设置时必须把页面区隐藏，否则设置被挡住
+        PageHost.Visibility = view == NavView.Settings ? Visibility.Collapsed : Visibility.Visible;
         if (view == NavView.Groups) LoadGroups();
         if (view == NavView.Settings) RefreshAccounts();
         Refresh();
@@ -413,6 +417,64 @@ public partial class MainWindow : Window
         {
             PageState.Text = $"{row.ShopName}：重新登录失败（{ex.Message}）";
         }
+    }
+
+    // ───────────── 客服接待状态 ─────────────
+
+    private async void RowStatus_Click(object sender, RoutedEventArgs e)
+    {
+        if (menuRow == null || sender is not MenuItem { Tag: string tag }) return;
+        await ApplyStatusAsync([menuRow.ShopId], Enum.Parse<AgentStatus>(tag), confirm: false);
+    }
+
+    private void StatusButton_Click(object sender, RoutedEventArgs e)
+    {
+        var ids = rows.Select(r => r.ShopId).ToList();
+        var menu = new ContextMenu { PlacementTarget = (UIElement)sender };
+        foreach (var s in new[] { AgentStatus.Online, AgentStatus.Rest, AgentStatus.Offline })
+        {
+            var item = new MenuItem { Header = $"当前列表 {ids.Count} 家全部设为「{AgentStatusText.Of(s)}」", IsEnabled = ids.Count > 0 };
+            var status = s;
+            item.Click += async (_, _) => await ApplyStatusAsync(ids, status, confirm: true);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    /// <summary>批量修改客服接待状态（同时最多 8 家），完成后汇报成功和失败数。</summary>
+    private async Task ApplyStatusAsync(IReadOnlyList<string> shopIds, AgentStatus status, bool confirm)
+    {
+        if (sessions == null || shopIds.Count == 0) return;
+        var text = AgentStatusText.Of(status);
+        if (confirm && MessageBox.Show(this,
+                $"把 {shopIds.Count} 家店铺的客服状态都设为「{text}」？" + (status == AgentStatus.Online ? "\n设为在线后，平台会给这些店的该客服分配新会话。" : ""),
+                "客服状态", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        StatusButton.IsEnabled = false;
+        var done = 0;
+        var failed = new List<string>();
+        var gate = new SemaphoreSlim(8);
+        await Task.WhenAll(shopIds.Select(async id =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                var r = await sessions.SetStatusAsync(id, status, stop.Token);
+                if (!r.Ok) lock (failed) failed.Add($"{shopRows.FirstOrDefault(s => s.ShopId == id)?.ShopName ?? id}（{r.Message}）");
+            }
+            finally
+            {
+                gate.Release();
+                var n = Interlocked.Increment(ref done);
+                _ = Dispatcher.BeginInvoke(() => OnlineState.Text = $"正在设为「{text}」… {n}/{shopIds.Count}");
+            }
+        }));
+        StatusButton.IsEnabled = true;
+        var summary = $"已把 {shopIds.Count - failed.Count}/{shopIds.Count} 家设为「{text}」" +
+                      (failed.Count == 0 ? "" : $"，失败 {failed.Count} 家：{string.Join("、", failed.Take(3))}");
+        PageState.Text = summary;
+        Log(summary);
+        UpdateStatus();
+        Refresh();
     }
 
     // ───────────── 分组 ─────────────

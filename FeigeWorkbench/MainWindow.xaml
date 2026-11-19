@@ -50,7 +50,11 @@
         <StackPanel>
           <TextBlock x:Name="ListTitle" Text="有消息的店铺" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
           <TextBlock x:Name="OnlineState" Margin="0,3,0,0" Foreground="{StaticResource Muted}" FontSize="12" Text="正在启动…"/>
-          <TextBox x:Name="SearchBox" Margin="0,8,0,0" Padding="6,4" TextChanged="Search_Changed" ToolTip="按店铺名或备注搜索"/>
+          <DockPanel Margin="0,8,0,0">
+            <Button x:Name="StatusButton" DockPanel.Dock="Right" Content="客服状态 ▾" Margin="6,0,0,0" Click="StatusButton_Click"
+                ToolTip="把当前列表里的店铺批量设为 在线 / 小休 / 离线"/>
+            <TextBox x:Name="SearchBox" Padding="6,4" TextChanged="Search_Changed" ToolTip="按店铺名或备注搜索"/>
+          </DockPanel>
           <DockPanel x:Name="GroupBar" Margin="0,6,0,0" Visibility="Collapsed">
             <Button DockPanel.Dock="Right" Content="管理分组" Margin="6,0,0,0" Click="ManageGroups_Click"/>
             <ComboBox x:Name="GroupPicker" DisplayMemberPath="Name" SelectionChanged="GroupPicker_Changed"/>
@@ -69,6 +73,11 @@
           <ListBox.ContextMenu>
             <ContextMenu x:Name="RowMenu">
               <MenuItem Header="标记已处理" Click="MarkHandled_Click"/>
+              <MenuItem Header="客服状态">
+                <MenuItem Header="在线" Tag="Online" Click="RowStatus_Click"/>
+                <MenuItem Header="小休" Tag="Rest" Click="RowStatus_Click"/>
+                <MenuItem Header="离线" Tag="Offline" Click="RowStatus_Click"/>
+              </MenuItem>
               <MenuItem x:Name="GroupMenu" Header="设置分组"/>
               <MenuItem Header="备注…" Click="EditNote_Click"/>
               <Separator/>
@@ -97,6 +106,12 @@
                           </Style>
                         </TextBlock.Style>
                       </TextBlock>
+                      <Border DockPanel.Dock="Right" CornerRadius="3" Padding="4,0" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="客服接待状态">
+                        <Border.Background><SolidColorBrush Color="{Binding AgentStatusBack}"/></Border.Background>
+                        <TextBlock Text="{Binding AgentStatusText}" FontSize="10">
+                          <TextBlock.Foreground><SolidColorBrush Color="{Binding AgentStatusFore}"/></TextBlock.Foreground>
+                        </TextBlock>
+                      </Border>
                       <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
                     <TextBlock Text="{Binding LastLine}" Margin="14,2,0,0" Foreground="#3E5664" FontSize="12" TextTrimming="CharacterEllipsis"/>

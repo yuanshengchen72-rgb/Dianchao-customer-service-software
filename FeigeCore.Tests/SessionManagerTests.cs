@@ -18,6 +18,12 @@ public class SessionManagerTests
     {
         public string ShopId { get; } = shopId;
         public ShopConnState State { get; set; } = ShopConnState.Connecting;
+        public AgentStatus? Status { get; set; }
+        public Task<StatusResult> SetStatusAsync(AgentStatus status, CancellationToken ct)
+        {
+            Status = status;
+            return Task.FromResult(new StatusResult(true, ""));
+        }
         public int Runs;
         public async Task RunAsync(CancellationToken ct)
         {
@@ -39,6 +45,19 @@ public class SessionManagerTests
         await Task.Delay(300);
         Assert.Equal(2, created.Count);
         Assert.Equal(2, mgr.States.Count);
+    }
+
+    [Fact]
+    public async Task SetStatusGoesToThatShopOnly()
+    {
+        var created = new List<FakeConnection>();
+        await using var mgr = new SessionManager(s => { var c = new FakeConnection(s.ShopId); lock (created) created.Add(c); return c; }, _ => { });
+        mgr.StartAll([Shop("1"), Shop("2")]);
+        await Task.Delay(200);
+        Assert.True((await mgr.SetStatusAsync("2", AgentStatus.Rest, CancellationToken.None)).Ok);
+        Assert.Equal(AgentStatus.Rest, mgr.AgentStatuses["2"]);
+        Assert.Null(mgr.AgentStatuses["1"]);
+        Assert.False((await mgr.SetStatusAsync("9", AgentStatus.Online, CancellationToken.None)).Ok);
     }
 
     [Fact]

@@ -26,6 +26,10 @@ public sealed class ShopListener(string shopId, CookieContainer initialCookies, 
     public string Agent { get; private set; } = "";
     public bool Connected { get; private set; }
     public ShopConnState State { get; private set; } = ShopConnState.Connecting;
+    /// <summary>本店客服接待状态（连接后读取；手动修改后更新）。</summary>
+    public AgentStatus? Status { get; private set; }
+    private string agentToutiaoId = "";
+    private bool onlineApplied;
     public int Reconnects { get; private set; }
     public string LastError { get; private set; } = "";
 
@@ -99,6 +103,20 @@ public sealed class ShopListener(string shopId, CookieContainer initialCookies, 
 
     private string Label => ShopName == "" ? ShopId : ShopName;
 
+    /// <summary>修改本店客服接待状态（在线 / 小休 / 离线）。</summary>
+    public async Task<StatusResult> SetStatusAsync(AgentStatus status, CancellationToken ct)
+    {
+        using var http = CreateHttp();
+        var r = await AgentStatusClient.SetAsync(http, status, ct);
+        if (r.Ok)
+        {
+            Status = status;
+            onlineApplied = true;
+            log($"[{Label}] 客服状态改为{AgentStatusText.Of(status)}");
+        }
+        return r;
+    }
+
     private void MarkDown(ShopConnState state)
     {
         if (Connected || State != state)
@@ -134,6 +152,7 @@ public sealed class ShopListener(string shopId, CookieContainer initialCookies, 
         var deviceId = info.GetProperty("id").ToString();
         var agent = info.GetProperty("screen_name").GetString() ?? "";
         Agent = agent;
+        agentToutiaoId = user.TryGetProperty("ToutiaoId", out var tid) ? tid.ToString() : "";
 
         var link = await GetJsonAsync(http, "https://pigeon.jinritemai.com/chat/api/backstage/conversation/get_link_info" +
             "?PIGEON_BIZ_TYPE=2&biz_type=4&_pms=1&device_platform=web&FUSION=true", ct);
@@ -169,13 +188,14 @@ public sealed class ShopListener(string shopId, CookieContainer initialCookies, 
         disconnectedAt = null;
         onEvent(new ShopStatusEvent(ShopId, ShopName, agent, ShopConnState.Online, "", maybeMissed, now));
         var statusNote = "";
-        if (SetOnline)
+        // 自动上线只在本次运行第一次连上时做一次，断线重连不覆盖客服手动设的小休/离线
+        if (SetOnline && !onlineApplied)
         {
-            using var res = await http.PostAsync("https://pigeon.jinritemai.com/backstage/uponlineservice?biz_type=4&PIGEON_BIZ_TYPE=2&_pms=1",
-                JsonContent.Create(new { status = 1 }), ct);
-            var code = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct)).RootElement.TryGetProperty("code", out var c) ? c.ToString() : "?";
-            statusNote = code == "0" ? "，已设为在线" : $"，设为在线失败 code={code}";
+            var r = await AgentStatusClient.SetAsync(http, AgentStatus.Online, ct);
+            onlineApplied = r.Ok;
+            statusNote = r.Ok ? "，已设为在线" : $"，设为在线失败 {r.Message}";
         }
+        Status = await AgentStatusClient.GetAsync(http, agentToutiaoId, agent, ct);
         log($"[{ShopName}] 已连接（店铺 {ShopId}，客服 {agent}{statusNote}）");
 
         byte[] Build16001(ulong inbox)

@@ -21,12 +21,22 @@ public sealed partial class ShopRowViewModel : ObservableObject
     [ObservableProperty] private string flagText = "";
     [ObservableProperty] private bool pageLoaded;
     [ObservableProperty] private long? groupId;
+    [ObservableProperty] private string agentStatusText = "";
+    [ObservableProperty] private string agentStatusFore = "#6A7E89";
+    [ObservableProperty] private string agentStatusBack = "#00000000";
 
     public bool HasWaiting => Waiting > 0;
     partial void OnWaitingChanged(int value) => OnPropertyChanged(nameof(HasWaiting));
 
-    public void Update(ShopRow row, ShopInbox? inbox, ShopConnState? state, bool loaded, DateTimeOffset now)
+    public void Update(ShopRow row, ShopInbox? inbox, ShopConnState? state, AgentStatus? agentStatus, bool loaded, DateTimeOffset now)
     {
+        (AgentStatusText, AgentStatusFore, AgentStatusBack) = agentStatus switch
+        {
+            AgentStatus.Online => ("在线", "#1E8E4E", "#E6F6EC"),
+            AgentStatus.Rest => ("小休", "#B26A00", "#FFF3DF"),
+            AgentStatus.Offline => ("离线", "#6A7E89", "#EEF1F3"),
+            _ => ("", "#6A7E89", "#00000000"),
+        };
         Name = row.ShopName;
         Agent = row.Agent;
         Note = row.Note;

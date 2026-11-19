@@ -8,7 +8,9 @@ public interface IShopConnection
 {
     string ShopId { get; }
     ShopConnState State { get; }
+    AgentStatus? Status { get; }
     Task RunAsync(CancellationToken ct);
+    Task<StatusResult> SetStatusAsync(AgentStatus status, CancellationToken ct);
 }
 
 public static class GapPolicy
@@ -43,6 +45,15 @@ public sealed class SessionManager(Func<ShopRecord, IShopConnection> factory, Ac
 
     public IReadOnlyDictionary<string, ShopConnState> States =>
         running.ToDictionary(kv => kv.Key, kv => kv.Value.Connection.State);
+
+    public IReadOnlyDictionary<string, AgentStatus?> AgentStatuses =>
+        running.ToDictionary(kv => kv.Key, kv => kv.Value.Connection.Status);
+
+    /// <summary>修改一家店的客服接待状态；该店未连接时返回失败。</summary>
+    public Task<StatusResult> SetStatusAsync(string shopId, AgentStatus status, CancellationToken ct) =>
+        running.TryGetValue(shopId, out var r)
+            ? r.Connection.SetStatusAsync(status, ct)
+            : Task.FromResult(new StatusResult(false, "该店铺没有连接"));
 
     public void Start(ShopRecord shop) => Start(shop, TimeSpan.Zero);
 
