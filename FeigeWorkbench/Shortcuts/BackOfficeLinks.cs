@@ -10,8 +10,8 @@ internal static class BackOfficeLinks
     public static readonly Link[] Defaults =
     [
         new("订单管理", "https://fxg.jinritemai.com/ffa/morder/order/list"),
-        new("售后管理", "https://fxg.jinritemai.com/ffa/maftersale/aftersale/list"),
-        new("评价管理", "https://fxg.jinritemai.com/ffa/mcomment/comment"),
+        new("售后管理", "https://fxg.jinritemai.com/ffa/merchant-aftersale-workbench/aftersale/list"),
+        new("评价管理", "https://fxg.jinritemai.com/ffa/maftersale/comment/review-overview"),
         new("商品管理", "https://fxg.jinritemai.com/ffa/g/list"),
     ];
 
