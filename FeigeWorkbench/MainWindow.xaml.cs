@@ -96,7 +96,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        db = WorkbenchDb.Open(Path.Combine(DataRoot, "workbench.db"), Log);
+        try
+        {
+            db = WorkbenchDb.Open(Path.Combine(DataRoot, "workbench.db"), Log);
+        }
+        catch (WorkbenchDbException ex)
+        {
+            Log($"数据库打开失败：{ex.Message}");
+            OnlineState.Text = ex.Message;
+            MessageBox.Show(this, ex.Message, "飞鸽多店工作台无法启动", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (db.RecoveredFromCorruption)
+            MessageBox.Show(this, "本机数据库文件损坏，已自动备份并重建。店铺登录不受影响；之前的等待状态和快捷短语可能需要重新整理。",
+                "飞鸽多店工作台", MessageBoxButton.OK, MessageBoxImage.Information);
         shopRepo = new ShopRepository(db);
         groupRepo = new GroupRepository(db);
         convRepo = new ConversationRepository(db);
@@ -289,13 +302,21 @@ public partial class MainWindow : Window
             PageState.Text = $"{name}：正在打开买家「{nick}」的会话…";
             var r = await PageActions.OpenConversationAsync(core, nick);
             if (openingShop != shopId) return;
-            PageState.Text = r.Ok ? $"{name} · 客服 {AgentOf(shopId)} · 正在接待「{nick}」" : $"{name}：{r.Message}，可在飞鸽里按 Ctrl+F 搜索「{nick}」";
+            if (r.Ok) PageState.Text = $"{name} · 客服 {AgentOf(shopId)} · 正在接待「{nick}」";
+            else PageState.Text = $"{name}：{r.Message}。{CopyToClipboard(nick, "买家昵称")}，可在飞鸽里按 Ctrl+F 粘贴搜索";
         }
         catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or TaskCanceledException)
         {
             if (openingShop == shopId) PageState.Text = $"{name}：页面没打开（{ex.Message}）";
         }
         Refresh();
+    }
+
+    /// <summary>页面动作失败时把昵称或短语放进剪贴板，返回给提示语用的文字。</summary>
+    private static string CopyToClipboard(string text, string what)
+    {
+        try { Clipboard.SetText(text); return $"{what}已复制"; }
+        catch (COMException) { return $"{what}复制失败"; }
     }
 
     private string AgentOf(string shopId) => shopRows.FirstOrDefault(s => s.ShopId == shopId)?.Agent ?? "";
@@ -570,11 +591,11 @@ public partial class MainWindow : Window
             var core = await pages.ShowAsync(shopId, shopRows.FirstOrDefault(s => s.ShopId == shopId)?.ShopName ?? shopId);
             var r = await PageActions.InsertTextAsync(core, p.Text);
             if (r.Ok) phrases!.RecordUse(p.Id);
-            PageState.Text = r.Ok ? "短语已填入输入框，确认后在页面里发送" : r.Message;
+            PageState.Text = r.Ok ? "短语已填入输入框，确认后在页面里发送" : $"{r.Message}。{CopyToClipboard(p.Text, "短语")}，可在输入框里粘贴";
         }
         catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or TaskCanceledException)
         {
-            PageState.Text = $"短语没有填入：{ex.Message}";
+            PageState.Text = $"短语没有填入：{ex.Message}。{CopyToClipboard(p.Text, "短语")}";
         }
     }
 

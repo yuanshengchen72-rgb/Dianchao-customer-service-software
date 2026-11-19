@@ -72,6 +72,45 @@ public sealed class StoreTests : IDisposable
         Assert.Single(new ShopRepository(db).All());
         Assert.Single(Directory.GetFiles(dir, "workbench.db.corrupt-*"));
         Assert.Contains(logs, l => l.Contains("损坏"));
+        Assert.True(db.RecoveredFromCorruption);
+    }
+
+    [Fact]
+    public void LockedDatabaseIsReportedAndNotRenamed()
+    {
+        using (var first = WorkbenchDb.Open(DbPath, _ => { })) { }
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        using var locker = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DbPath};Pooling=False");
+        locker.Open();
+        using (var cmd = locker.CreateCommand()) { cmd.CommandText = "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;"; cmd.ExecuteNonQuery(); }
+        var ex = Assert.Throws<WorkbenchDbException>(() => WorkbenchDb.Open(DbPath, _ => { }));
+        Assert.Contains("占用", ex.Message);
+        Assert.Empty(Directory.GetFiles(dir, "workbench.db.corrupt-*"));
+    }
+
+    [Fact]
+    public void TruncatedLegacyFileDoesNotThrowAndIsNotRetried()
+    {
+        var json = Path.Combine(dir, "conversations.json");
+        File.WriteAllText(json, "[{\"ShopId\":\"1\",\"Conv");
+        var logs = new List<string>();
+        using var db = WorkbenchDb.Open(DbPath, logs.Add);
+        Assert.Equal(0, db.ImportLegacyConversations(json));
+        Assert.Contains(logs, l => l.Contains("旧版消息列表"));
+        Assert.Equal(0, db.ImportLegacyConversations(json));
+    }
+
+    [Fact]
+    public void LegacyRecordMissingFieldsIsSkipped()
+    {
+        var json = Path.Combine(dir, "conversations.json");
+        File.WriteAllText(json, """
+            [{"ShopId":"1","Conversation":"c1","Nickname":"甲","LastText":"在吗"},
+             {"ShopId":"1","Conversation":"c2","Nickname":"乙","LastText":"好","LastAt":"2026-11-19T20:00:00+08:00"}]
+            """);
+        using var db = WorkbenchDb.Open(DbPath, _ => { });
+        Assert.Equal(1, db.ImportLegacyConversations(json));
+        Assert.NotNull(new ConversationRepository(db).Get("1", "c2"));
     }
 
     [Fact]
