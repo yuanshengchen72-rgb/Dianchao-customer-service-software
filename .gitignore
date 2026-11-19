@@ -1,0 +1,13 @@
+bin/
+obj/
+.superpowers/
+发布/
+*.user
+.vs/
+# 原型发布包与逆向工程资料不进仓库
+单店测试版/
+双店测试版/
+Ghidra/
+PushPilot/bin/
+PushPilot/obj/
+tools/publish.config.local.json

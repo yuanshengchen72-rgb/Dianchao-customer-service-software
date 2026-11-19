@@ -1,0 +1,109 @@
+<Window x:Class="FeigeWorkbench.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="飞鸽多店工作台" Width="1440" Height="900" MinWidth="980" MinHeight="600"
+    FontFamily="Microsoft YaHei UI" Background="#F3F5F7" WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="12,5"/>
+      <Setter Property="MinHeight" Value="30"/>
+    </Style>
+  </Window.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="360"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+    <!-- 预热用的隐藏浏览器控件 -->
+    <Grid x:Name="WarmHost" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
+
+    <!-- 左：全部店铺的买家消息 -->
+    <DockPanel Background="White">
+      <Border DockPanel.Dock="Top" Padding="14,12" BorderBrush="#E3E7EA" BorderThickness="0,0,0,1">
+        <StackPanel>
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button x:Name="LoginButton" Content="登录子账号" Click="Login_Click"
+                  ToolTip="在抖店官方页面登录一个子账号，自动登录并上线名下全部店铺"/>
+              <Button Content="清空已读" Margin="6,0,0,0" Click="ClearRead_Click" ToolTip="从列表移除没有未读的会话"/>
+            </StackPanel>
+            <TextBlock Text="待回复消息" FontSize="17" FontWeight="SemiBold" Foreground="#16303F" VerticalAlignment="Center"/>
+          </DockPanel>
+          <TextBlock x:Name="OnlineState" Margin="0,4,0,0" Foreground="#4F6573" Text="正在启动…" TextWrapping="Wrap"/>
+          <DockPanel Margin="0,10,0,0">
+            <CheckBox x:Name="OnlyUnread" DockPanel.Dock="Right" Content="只看未读" VerticalAlignment="Center"
+                Margin="8,0,0,0" Checked="Filter_Changed" Unchecked="Filter_Changed"/>
+            <TextBox x:Name="FilterBox" Padding="6,4" TextChanged="Filter_Changed" ToolTip="按店铺名、买家昵称或消息内容筛选"/>
+          </DockPanel>
+        </StackPanel>
+      </Border>
+      <Border DockPanel.Dock="Bottom" Padding="14,8" BorderBrush="#E3E7EA" BorderThickness="0,1,0,0">
+        <StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+            <TextBlock Text="同时保留页面：" VerticalAlignment="Center" Foreground="#4F6573" FontSize="12"/>
+            <ComboBox x:Name="PageLimit" Width="70" SelectionChanged="PageLimit_Changed"
+                ToolTip="右侧最多同时打开几家店的飞鸽页面。每个页面约占 150～300 MB 内存；超过上限时自动关闭最久没用的页面，不影响收消息。"/>
+            <TextBlock Text="家" VerticalAlignment="Center" Foreground="#4F6573" FontSize="12" Margin="4,0,0,0"/>
+          </StackPanel>
+          <TextBlock x:Name="ResourceState" Foreground="#6A7E89" FontSize="12" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+      <ListBox x:Name="ConvList" BorderThickness="0" HorizontalContentAlignment="Stretch"
+          ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="ConvList_Open" KeyDown="ConvList_KeyDown"
+          SelectionChanged="ConvList_SelectionChanged">
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <Border Padding="6,8" BorderBrush="#EEF1F3" BorderThickness="0,0,0,1">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="{Binding ShopName}" FontWeight="SemiBold" Foreground="#16303F" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Margin="0,3,0,0" Foreground="#2E4654" TextTrimming="CharacterEllipsis">
+                    <Run Text="{Binding Nickname, Mode=OneWay}" Foreground="#1F6FB2"/><Run Text="："/><Run Text="{Binding LastText, Mode=OneWay}"/>
+                  </TextBlock>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Right">
+                  <TextBlock Text="{Binding LastAtText}" Foreground="#7A8C96" FontSize="12" HorizontalAlignment="Right"/>
+                  <Border Margin="0,4,0,0" HorizontalAlignment="Right" CornerRadius="9" MinWidth="18" Padding="5,0"
+                      Background="#E5483F" Visibility="{Binding UnreadVisibility}">
+                    <TextBlock Text="{Binding Unread}" Foreground="White" FontSize="11" HorizontalAlignment="Center"/>
+                  </Border>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+
+    <!-- 右：店铺飞鸽页面（最多常驻几家） -->
+    <DockPanel Grid.Column="1">
+      <Border DockPanel.Dock="Top" Background="White" Padding="12,8" BorderBrush="#E3E7EA" BorderThickness="1,0,0,1">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <ComboBox x:Name="ShopPicker" Width="260" IsEditable="True" IsTextSearchEnabled="True" DisplayMemberPath="ShopName"/>
+            <Button Content="打开店铺" Margin="6,0,0,0" Click="OpenPicked_Click"/>
+          </StackPanel>
+          <TextBlock x:Name="PageState" VerticalAlignment="Center" Foreground="#4F6573"
+              Text="双击左侧消息打开对应店铺的飞鸽页面，在页面里回复买家。"/>
+        </DockPanel>
+      </Border>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#7A8C96" FontSize="15" TextAlignment="Center"
+            Text="后台已为全部店铺保持在线并接收消息。&#x0a;双击左侧消息，或在右上角选择店铺打开。"/>
+        <DockPanel x:Name="PagesPanel" Grid.Column="1" Visibility="Collapsed">
+          <!-- 标签只做切换；页面叠放在 PageHost 里，未选中的隐藏但继续加载 -->
+          <TabControl x:Name="Tabs" DockPanel.Dock="Top" BorderThickness="0" Padding="0" SelectionChanged="Tabs_SelectionChanged"/>
+          <Grid x:Name="PageHost" Background="White"/>
+        </DockPanel>
+      </Grid>
+    </DockPanel>
+  </Grid>
+</Window>

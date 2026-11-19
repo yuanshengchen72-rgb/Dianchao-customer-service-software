@@ -1,0 +1,79 @@
+{
+ "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+ "sdkVersion": "1.1.4-beta.8",
+ "sdkBuild": "988b906:fix/rust-unsent-message-status-1.1.4",
+ "env": [
+  [
+   "pigeon_source",
+   "web"
+  ],
+  [
+   "PIGEON_BIZ_TYPE",
+   "2"
+  ],
+  [
+   "pigeon_sign",
+   ""
+  ],
+  [
+   "session_aid",
+   "1383"
+  ],
+  [
+   "session_did",
+   ""
+  ],
+  [
+   "app_name",
+   "im"
+  ],
+  [
+   "priority_region",
+   "cn"
+  ],
+  [
+   "user_agent",
+   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0"
+  ],
+  [
+   "cookie_enabled",
+   "true"
+  ],
+  [
+   "browser_language",
+   "zh-CN"
+  ],
+  [
+   "browser_platform",
+   "Win32"
+  ],
+  [
+   "browser_name",
+   "Mozilla"
+  ],
+  [
+   "browser_version",
+   "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0"
+  ],
+  [
+   "browser_online",
+   "true"
+  ],
+  [
+   "screen_width",
+   "3440"
+  ],
+  [
+   "screen_height",
+   "1440"
+  ],
+  [
+   "referer",
+   ""
+  ],
+  [
+   "timezone_name",
+   "Asia/Shanghai"
+  ]
+ ]
+}
