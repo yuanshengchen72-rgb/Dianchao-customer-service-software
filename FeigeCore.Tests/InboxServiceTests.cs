@@ -37,6 +37,17 @@ public class InboxServiceTests
     }
 
     [Fact]
+    public void BuyerMessageWithoutNicknameKeepsKnownNickname()
+    {
+        var inbox = new InboxService([]);
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0, nick: "新钱男装"));
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 5, "[商品卡片]", nick: ""));
+        var shop = Assert.Single(inbox.Waiting());
+        Assert.Equal("新钱男装", shop.LastNick);
+        Assert.Equal("[商品卡片]", shop.LastPreview);
+    }
+
+    [Fact]
     public void BuyerImageCountsAsWaiting()
     {
         var inbox = new InboxService([]);

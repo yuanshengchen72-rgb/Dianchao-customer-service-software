@@ -1,0 +1,94 @@
+using System.Collections.Concurrent;
+using System.Threading.Channels;
+
+namespace FeigeCore.Sessions;
+
+/// <summary>一家店的连接（ShopListener 实现；测试可替换）。</summary>
+public interface IShopConnection
+{
+    string ShopId { get; }
+    ShopConnState State { get; }
+    Task RunAsync(CancellationToken ct);
+}
+
+public static class GapPolicy
+{
+    public static readonly TimeSpan Threshold = TimeSpan.FromSeconds(30);
+
+    /// <summary>断开超过 30 秒后重连：期间的消息可能没收到。</summary>
+    public static bool MaybeMissed(DateTimeOffset? disconnectedAt, DateTimeOffset reconnectedAt) =>
+        disconnectedAt is { } d && reconnectedAt - d > Threshold;
+}
+
+/// <summary>每店一条长连接的生命周期管理：启动（错开）、重启、停止。连接异常只影响该店。</summary>
+public sealed class SessionManager(Func<ShopRecord, IShopConnection> factory, Action<string> log) : IAsyncDisposable
+{
+    private sealed record Running(IShopConnection Connection, CancellationTokenSource Cts, Task Task);
+
+    private readonly ConcurrentDictionary<string, Running> running = new();
+    private readonly object gate = new();
+    private readonly CancellationTokenSource disposed = new();
+
+    /// <summary>用账号库和公共配置创建真实监听（事件写入 <paramref name="events"/>）。</summary>
+    public static SessionManager Create(ShopVault vault, CommonConfig common, ChannelWriter<FeigeEvent> events, Action<string> log, bool setOnline)
+    {
+        var relogin = new AccountRelogin(vault, common.UserAgent, log);
+        return new SessionManager(shop =>
+        {
+            var jar = vault.LoadShop(shop.ShopId) ?? new System.Net.CookieContainer();
+            return new ShopListener(shop.ShopId, jar, () => relogin.ReloginAsync(shop, CancellationToken.None), common, log,
+                e => { if (!events.TryWrite(e)) events.WriteAsync(e).AsTask().Wait(); }) { SetOnline = setOnline };
+        }, log);
+    }
+
+    public IReadOnlyDictionary<string, ShopConnState> States =>
+        running.ToDictionary(kv => kv.Key, kv => kv.Value.Connection.State);
+
+    public void Start(ShopRecord shop) => Start(shop, TimeSpan.Zero);
+
+    /// <summary>批量启动，每家间隔 50 毫秒错开握手（300 家约 15 秒）。</summary>
+    public void StartAll(IEnumerable<ShopRecord> shops)
+    {
+        var i = 0;
+        foreach (var s in shops) Start(s, TimeSpan.FromMilliseconds(50 * i++));
+    }
+
+    private void Start(ShopRecord shop, TimeSpan delay)
+    {
+        lock (gate)
+        {
+            if (disposed.IsCancellationRequested || running.ContainsKey(shop.ShopId)) return;
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(disposed.Token);
+            var connection = factory(shop);
+            var task = Task.Run(async () =>
+            {
+                try
+                {
+                    if (delay > TimeSpan.Zero) await Task.Delay(delay, cts.Token);
+                    await connection.RunAsync(cts.Token);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { log($"[{shop.ShopName}] 连接任务异常退出：{ex.Message}"); }
+            });
+            running[shop.ShopId] = new Running(connection, cts, task);
+        }
+    }
+
+    /// <summary>停掉该店连接并用最新登录资料重新启动（重新登录后调用）。</summary>
+    public async Task RestartAsync(ShopRecord shop)
+    {
+        if (running.TryRemove(shop.ShopId, out var old))
+        {
+            old.Cts.Cancel();
+            try { await old.Task.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+        }
+        Start(shop);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed.Cancel();
+        var tasks = running.Values.Select(r => r.Task).ToArray();
+        try { await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+    }
+}

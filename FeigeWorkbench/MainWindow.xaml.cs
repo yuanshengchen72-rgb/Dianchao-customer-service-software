@@ -189,14 +189,14 @@ public partial class MainWindow : Window
     {
         shops = vault.Load().Shops.Where(s => s.Status == "已登录").OrderBy(s => s.ShopName).ToList();
         ShopPicker.ItemsSource = shops;
-        var running = listeners.Select(l => l.Profile).ToHashSet();
+        var running = listeners.Select(l => l.ShopId).ToHashSet();
         foreach (var shop in shops.Where(s => !running.Contains(s.ShopId)))
         {
             var jar = vault.LoadShop(shop.ShopId);
             if (jar == null) { Log($"[{shop.ShopName}] 缺少登录资料"); continue; }
             var rec = shop;
             var listener = new ShopListener(shop.ShopId, jar, () => relogin!.ReloginAsync(rec, stop.Token), common!, Log,
-                m => Dispatcher.BeginInvoke(() => OnBuyerMessage(m)), (_, _) => { }) { SetOnline = true };
+                e => { if (e is ChatMessageEvent { Sender: SenderKind.Buyer } m) Dispatcher.BeginInvoke(() => OnBuyerMessage(m)); }) { SetOnline = true };
             listeners.Add(listener);
             _ = Task.Run(() => listener.RunAsync(stop.Token));
         }
@@ -264,7 +264,7 @@ public partial class MainWindow : Window
         var online = listeners.Count(l => l.Connected);
         var offline = listeners.Where(l => !l.Connected && l.LastError != "").ToList();
         OnlineState.Text = $"在线 {online}/{listeners.Count} 家店铺" +
-            (offline.Count == 0 ? "" : $"　·　离线 {offline.Count} 家：" + string.Join("、", offline.Take(3).Select(l => l.ShopName == "" ? l.Profile : l.ShopName)) +
+            (offline.Count == 0 ? "" : $"　·　离线 {offline.Count} 家：" + string.Join("、", offline.Take(3).Select(l => l.ShopName == "" ? l.ShopId : l.ShopName)) +
                 (offline.Any(l => l.LoginExpired) ? "（登录失效，正在用子账号重登）" : ""));
         try
         {
@@ -295,12 +295,12 @@ public partial class MainWindow : Window
 
     private void Filter_Changed(object sender, RoutedEventArgs e) => convView?.Refresh();
 
-    private void OnBuyerMessage(BuyerMessage m)
+    private void OnBuyerMessage(ChatMessageEvent m)
     {
         var item = convs.FirstOrDefault(c => c.ShopId == m.ShopId && c.Conversation == m.Conversation);
         if (item == null)
         {
-            item = new ConvItem { ShopId = m.ShopId, ShopName = m.ShopName, Conversation = m.Conversation };
+            item = new ConvItem { ShopId = m.ShopId, ShopName = (shops.FirstOrDefault(x => x.ShopId == m.ShopId)?.ShopName ?? m.ShopId), Conversation = m.Conversation };
             convs.Insert(0, item);
         }
         else
@@ -309,13 +309,13 @@ public partial class MainWindow : Window
             if (idx > 0) convs.Move(idx, 0);
         }
         item.Nickname = m.Nickname;
-        item.LastText = m.Content;
-        item.LastAt = m.SentAt;
+        item.LastText = m.Preview;
+        item.LastAt = m.At;
         var viewing = IsActive && Tabs.SelectedItem is TabItem { Tag: string sid } && sid == m.ShopId;
         if (!viewing) item.Unread++;
-        Preload(m.ShopId, m.ShopName);
+        Preload(m.ShopId, (shops.FirstOrDefault(x => x.ShopId == m.ShopId)?.ShopName ?? m.ShopId));
         convView.Refresh();
-        Log($"新咨询 {m.ShopName}（{m.ShopId}）会话 {m.Conversation} {m.Nickname}：{m.Content}");
+        Log($"新咨询 {(shops.FirstOrDefault(x => x.ShopId == m.ShopId)?.ShopName ?? m.ShopId)}（{m.ShopId}）会话 {m.Conversation} {m.Nickname}：{m.Preview}");
         System.Media.SystemSounds.Asterisk.Play();
         if (!IsActive) Flash();
         UpdateTitle();

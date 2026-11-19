@@ -11,26 +11,26 @@ public sealed class LoginExpiredException(string message) : Exception(message);
 
 public sealed record CommonConfig(string UserAgent, string SdkVersion, string SdkBuild, List<string[]> Env);
 
-public sealed record BuyerMessage(
-    string Profile, string ShopId, string ShopName, string Conversation, string ServerMessageId,
-    string Nickname, string Content, DateTimeOffset SentAt, DateTimeOffset ReceivedAt);
-
-/// <summary>一家店的长连接：取凭证 → 连接 → 30 秒同步 → 解析推送，断线自动重连。只读，不发已读。</summary>
-public sealed class ShopListener(string profile, CookieContainer initialCookies, Func<Task<CookieContainer?>> reloadCookies,
-    CommonConfig common, Action<string> log, Action<BuyerMessage> onBuyerMessage, Action<string, JsonElement> onRaw)
+/// <summary>
+/// 一家店的长连接：取凭证 → 连接 → 30 秒同步 → 解析推送（<see cref="PushParser"/>），断线自动重连。
+/// 只读，不发已读。所有消息与连接状态都通过 onEvent 输出。
+/// </summary>
+public sealed class ShopListener(string shopId, CookieContainer initialCookies, Func<Task<CookieContainer?>> reloadCookies,
+    CommonConfig common, Action<string> log, Action<FeigeEvent> onEvent) : IShopConnection
 {
     private CookieContainer cookies = initialCookies;
+    private DateTimeOffset? disconnectedAt;
     public bool LoginExpired { get; private set; }
-    public string Profile { get; } = profile;
+    public string ShopId { get; private set; } = shopId;
     public string ShopName { get; private set; } = "";
-    public string ShopId { get; private set; } = "";
+    public string Agent { get; private set; } = "";
     public bool Connected { get; private set; }
+    public ShopConnState State { get; private set; } = ShopConnState.Connecting;
     public int Reconnects { get; private set; }
     public string LastError { get; private set; } = "";
 
     /// <summary>连接后把该客服设为在线（POST /backstage/uponlineservice {status:1}，与飞鸽页面「上线」相同）。</summary>
     public bool SetOnline { get; init; }
-    private readonly HashSet<string> seen = [];
     private ulong seq = 10000;
 
     private HttpClient CreateHttp()
@@ -74,10 +74,10 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (LoginExpiredException ex)
             {
-                if (!LoginExpired) log($"[{Label}] 登录已失效：{ex.Message}。请在测试版里重新登录该店，然后关闭测试版窗口");
+                if (!LoginExpired) log($"[{Label}] 登录已失效：{ex.Message}，正在用子账号重新登录");
                 LoginExpired = true;
                 LastError = "登录失效，等待重新登录";
-                Connected = false;
+                MarkDown(ShopConnState.LoginExpired);
                 try { await Task.Delay(TimeSpan.FromSeconds(20), ct); } catch (OperationCanceledException) { break; }
                 continue;
             }
@@ -86,7 +86,7 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
                 LastError = $"{ex.GetType().Name}: {ex.Message}";
                 log($"[{Label}] 连接中断：{LastError}");
             }
-            Connected = false;
+            MarkDown(ShopConnState.Disconnected);
             if (ct.IsCancellationRequested) break;
             // 稳定连接过一段时间后再断，重置退避
             if (DateTime.UtcNow - connectedAt > TimeSpan.FromMinutes(2)) backoff = TimeSpan.FromSeconds(2);
@@ -97,7 +97,18 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
         }
     }
 
-    private string Label => ShopName == "" ? Profile : ShopName;
+    private string Label => ShopName == "" ? ShopId : ShopName;
+
+    private void MarkDown(ShopConnState state)
+    {
+        if (Connected || State != state)
+        {
+            disconnectedAt ??= DateTimeOffset.Now;
+            onEvent(new ShopStatusEvent(ShopId, ShopName, Agent, state, LastError, false, DateTimeOffset.Now));
+        }
+        Connected = false;
+        State = state;
+    }
 
     private static async Task<JsonElement> GetJsonAsync(HttpClient http, string url, CancellationToken ct)
     {
@@ -118,10 +129,11 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
     {
         var user = await GetJsonAsync(http, "https://pigeon.jinritemai.com/backstage/currentuser?biz_type=4&_pms=1", ct);
         ShopId = user.GetProperty("ShopId").ToString();
-        ShopName = user.GetProperty("ShopName").GetString() ?? Profile;
+        ShopName = user.GetProperty("ShopName").GetString() ?? ShopId;
         var info = user.GetProperty("CustomerServiceInfo");
         var deviceId = info.GetProperty("id").ToString();
-        var agent = info.GetProperty("screen_name").GetString();
+        var agent = info.GetProperty("screen_name").GetString() ?? "";
+        Agent = agent;
 
         var link = await GetJsonAsync(http, "https://pigeon.jinritemai.com/chat/api/backstage/conversation/get_link_info" +
             "?PIGEON_BIZ_TYPE=2&biz_type=4&_pms=1&device_platform=web&FUSION=true", ct);
@@ -149,8 +161,13 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
             await ws.ConnectAsync(new Uri(url), connectCts.Token);
         }
         Connected = true;
+        State = ShopConnState.Online;
         LoginExpired = false;
         LastError = "";
+        var now = DateTimeOffset.Now;
+        var maybeMissed = GapPolicy.MaybeMissed(disconnectedAt, now);
+        disconnectedAt = null;
+        onEvent(new ShopStatusEvent(ShopId, ShopName, agent, ShopConnState.Online, "", maybeMissed, now));
         var statusNote = "";
         if (SetOnline)
         {
@@ -239,40 +256,6 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
             lock (DumpLock)
                 File.AppendAllText(DumpPath, $"{DateTimeOffset.Now:O}\t{ShopId}\t{Convert.ToBase64String(raw)}\n");
         }
-        try
-        {
-            var payload = Pb.Parse(raw).First(8);
-            if (payload is not { } p) return;
-            var inner = Pb.Parse(p.Data);
-            var cmd = inner.First(1)?.Varint ?? 0;
-            if (cmd == 16001)
-            {
-                var status = inner.First(4)?.Text;
-                if (status != "OK") log($"[{Label}] 同步返回异常：{status}");
-                return;
-            }
-            if (cmd != 500) return;
-            var notify = Pb.Parse(Pb.Parse(inner.First(6)!.Value.Data).First(500)!.Value.Data);
-            var msg = Pb.Parse(notify.First(5)!.Value.Data);
-            var ext = msg.Map(9);
-            var msgType = msg.First(6)?.Varint ?? 0;
-            var role = ext.GetValueOrDefault("s:sender_biz_role", "");
-            var nickname = ext.GetValueOrDefault("nickname", "");
-            var serverId = ext.GetValueOrDefault("s:server_message_id", msg.First(3)?.Varint.ToString() ?? "");
-            var conv = msg.First(5)?.Varint.ToString() ?? "";
-            var sentAt = DateTimeOffset.FromUnixTimeMilliseconds((long)(msg.First(10)?.Varint ?? 0)).ToLocalTime();
-            var content = msgType == 1000 ? msg.First(8)?.Text ?? "" : "";
-            var shopId = ext.GetValueOrDefault("shop_id", ShopId);
-
-            onRaw(Profile, JsonSerializer.SerializeToElement(new
-            {
-                receivedAt = DateTimeOffset.Now.ToString("O"), sentAt = sentAt.ToString("O"), profile = Profile,
-                shopId, conversation = conv, serverMessageId = serverId, msgType, role, nickname, content,
-            }));
-            // 系统提示（如「客服XX接入」）的 sender_biz_role 也是 Buyer，但不带买家昵称。
-            if (msgType == 1000 && role == "Buyer" && nickname != "" && seen.Add(serverId))
-                onBuyerMessage(new BuyerMessage(Profile, shopId, ShopName, conv, serverId, nickname, content, sentAt, DateTimeOffset.Now));
-        }
-        catch (Exception ex) when (ex is FormatException or InvalidOperationException or NullReferenceException) { }
+        foreach (var e in PushParser.Parse(raw, ShopId)) onEvent(e);
     }
 }

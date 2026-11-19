@@ -81,7 +81,12 @@ public sealed class InboxService
                 switch (m.Sender)
                 {
                     case SenderKind.Buyer:
-                        if (m.At >= c.LastAt) { c.Nick = m.Nickname; c.LastText = m.Preview; c.LastAt = m.At; }
+                        if (m.At >= c.LastAt)
+                        {
+                            if (m.Nickname != "") c.Nick = m.Nickname; // 商品卡片等不带昵称
+                            c.LastText = m.Preview;
+                            c.LastAt = m.At;
+                        }
                         if (c.LastReplyAt is { } replied && m.At <= replied) break; // 已被之后的回复覆盖
                         c.Pending.Add(m.At);
                         break;

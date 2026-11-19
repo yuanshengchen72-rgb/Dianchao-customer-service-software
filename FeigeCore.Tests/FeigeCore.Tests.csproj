@@ -21,4 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\FeigeCore\FeigeCore.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Fixtures\*.b64" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

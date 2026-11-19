@@ -97,29 +97,11 @@ async Task<int> ListenAsync()
     }
     var shops = ix.Shops.Where(s => s.Status == "已登录" && (wanted == "all" || wanted.Split(',').Contains(s.ShopId))).ToList();
     if (shops.Count == 0) { Log("账号库里没有符合条件的已登录店铺"); return 1; }
-
-    var logPath = opts.GetValueOrDefault("log") ?? Path.Combine(AppContext.BaseDirectory, "messages.jsonl");
-    var setOnline = opts.GetValueOrDefault("set-online") == "yes";
-    var fileLock = new object();
-    var relogin = new AccountRelogin(vault, common.UserAgent, Log);
-    var listeners = new List<ShopListener>();
-    foreach (var s in shops)
-    {
-        var jar = vault.LoadShop(s.ShopId);
-        if (jar == null) { Log($"[{s.ShopName}] 账号库缺少登录资料，跳过"); continue; }
-        var rec = s;
-        listeners.Add(new ShopListener(s.ShopId, jar, () => relogin.ReloginAsync(rec, stop.Token), common, Log,
-            m =>
-            {
-                Console.Beep(1200, 250);
-                Log($"【新咨询】{m.ShopName}（{m.ShopId}）· 会话 {m.Conversation} · {m.Nickname}：{m.Content}" +
-                    $"（发送 {m.SentAt:HH:mm:ss.fff}，延迟 {(m.ReceivedAt - m.SentAt).TotalSeconds:N1} 秒）");
-            },
-            (_, raw) => { lock (fileLock) File.AppendAllText(logPath, raw.GetRawText() + "\n"); })
-            { SetOnline = setOnline });
-    }
-    Log($"开始监听 {listeners.Count} 家店铺");
-    var tasks = listeners.Select(l => Task.Run(() => l.RunAsync(stop.Token))).ToList();
+    var names = shops.ToDictionary(s => s.ShopId, s => s.ShopName);
+    var channel = FeigeCore.Inbox.EventChannel.Create();
+    await using var mgr = SessionManager.Create(vault, common, channel.Writer, Log, opts.GetValueOrDefault("set-online") == "yes");
+    mgr.StartAll(shops);
+    Log($"开始监听 {shops.Count} 家店铺");
     _ = Task.Run(async () =>
     {
         var proc = Process.GetCurrentProcess();
@@ -127,13 +109,31 @@ async Task<int> ListenAsync()
         {
             try { await Task.Delay(TimeSpan.FromSeconds(60), stop.Token); } catch (OperationCanceledException) { break; }
             proc.Refresh();
-            Log($"状态：在线 {listeners.Count(l => l.Connected)}/{listeners.Count} 家，私有提交 {proc.PrivateMemorySize64 / 1048576.0:N1} MiB，" +
-                $"工作集 {proc.WorkingSet64 / 1048576.0:N1} MiB，线程 {proc.Threads.Count}，累计重连 {listeners.Sum(l => l.Reconnects)} 次");
-            foreach (var l in listeners.Where(l => !l.Connected && l.LastError != ""))
-                Log($"  离线：{(l.ShopName == "" ? l.Profile : l.ShopName)} — {l.LastError}");
+            var states = mgr.States;
+            Log($"状态：在线 {states.Count(s => s.Value == ShopConnState.Online)}/{states.Count} 家，私有提交 {proc.PrivateMemorySize64 / 1048576.0:N1} MiB，" +
+                $"工作集 {proc.WorkingSet64 / 1048576.0:N1} MiB，线程 {proc.Threads.Count}");
         }
     });
-    await Task.WhenAll(tasks);
+    try
+    {
+        await foreach (var e in channel.Reader.ReadAllAsync(stop.Token))
+        {
+            switch (e)
+            {
+                case ChatMessageEvent m when m.Sender == SenderKind.Buyer:
+                    Log($"【买家】{names.GetValueOrDefault(m.ShopId, m.ShopId)} · 会话 {m.Conversation} · {m.Nickname}：{m.Preview}" +
+                        $"（延迟 {(DateTimeOffset.Now - m.At).TotalSeconds:N1} 秒）");
+                    break;
+                case ChatMessageEvent m:
+                    Log($"  [{m.Sender}] {names.GetValueOrDefault(m.ShopId, m.ShopId)} · 会话 {m.Conversation}：{m.Preview}");
+                    break;
+                case ShopStatusEvent s:
+                    Log($"  [{s.State}] {s.ShopName}{(s.MaybeMissed ? "（掉线期间可能有遗漏）" : "")} {s.Error}");
+                    break;
+            }
+        }
+    }
+    catch (OperationCanceledException) { }
     return 0;
 }
 
