@@ -41,6 +41,16 @@ public static class AgentStatusClient
         }
     }
 
+    /// <summary>
+    /// 从 currentuser 取本客服的 ID（与 onlineservice 的 service_toutiao_id_str 对应）：
+    /// 用 SubToutiaoId / CustomerServiceInfo.id。注意 ToutiaoId 是店铺主账号，不是本客服。
+    /// </summary>
+    public static string AgentIdOf(JsonElement currentUser)
+    {
+        if (currentUser.TryGetProperty("SubToutiaoId", out var sub) && sub.ToString() is { Length: > 0 } s && s != "0") return s;
+        return currentUser.TryGetProperty("CustomerServiceInfo", out var info) && info.TryGetProperty("id", out var id) ? id.ToString() : "";
+    }
+
     /// <summary>读取本店客服当前状态：先按客服 ID 匹配，再按客服名；找不到返回 null。</summary>
     public static async Task<AgentStatus?> GetAsync(HttpClient http, string agentId, string agentName, CancellationToken ct)
     {

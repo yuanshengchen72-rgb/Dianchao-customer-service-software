@@ -63,4 +63,14 @@ public class AgentStatusClientTests
         Assert.Equal(AgentStatus.Offline, await AgentStatusClient.GetAsync(http, "", "小贰", CancellationToken.None));
         Assert.Null(await AgentStatusClient.GetAsync(http, "", "不存在", CancellationToken.None));
     }
+
+    [Fact]
+    public void AgentIdIsSubAccountIdNotShopMainAccount()
+    {
+        var user = System.Text.Json.JsonDocument.Parse("""
+            {"ShopId":"198981200","ToutiaoId":"2250000000776","SubToutiaoId":"7440677907888528931",
+             "CustomerServiceInfo":{"id":"7440677907888528931","screen_name":"小贰"}}
+            """).RootElement;
+        Assert.Equal("7440677907888528931", AgentStatusClient.AgentIdOf(user));
+    }
 }

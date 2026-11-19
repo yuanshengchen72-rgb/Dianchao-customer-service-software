@@ -152,7 +152,7 @@ public sealed class ShopListener(string shopId, CookieContainer initialCookies, 
         var deviceId = info.GetProperty("id").ToString();
         var agent = info.GetProperty("screen_name").GetString() ?? "";
         Agent = agent;
-        agentToutiaoId = user.TryGetProperty("ToutiaoId", out var tid) ? tid.ToString() : "";
+        agentToutiaoId = AgentStatusClient.AgentIdOf(user);
 
         var link = await GetJsonAsync(http, "https://pigeon.jinritemai.com/chat/api/backstage/conversation/get_link_info" +
             "?PIGEON_BIZ_TYPE=2&biz_type=4&_pms=1&device_platform=web&FUSION=true", ct);
