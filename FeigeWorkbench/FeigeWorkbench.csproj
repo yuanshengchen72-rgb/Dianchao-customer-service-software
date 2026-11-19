@@ -11,12 +11,9 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>
-    <!-- 复用监听程序的核心代码（不含命令行入口） -->
-    <Compile Include="..\FeigeListener\*.cs" Exclude="..\FeigeListener\Program.cs" LinkBase="Listener" />
+    <ProjectReference Include="..\FeigeCore\FeigeCore.csproj" />
     <None Include="..\FeigeListener\common.json" Link="common.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

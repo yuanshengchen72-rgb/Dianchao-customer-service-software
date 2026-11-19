@@ -3,11 +3,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace FeigeListener;
+namespace FeigeCore.Vault;
 
-internal sealed record StoredCookie(string Name, string Value, string Domain, string Path, bool Secure, bool HttpOnly, DateTime Expires);
+public sealed record StoredCookie(string Name, string Value, string Domain, string Path, bool Secure, bool HttpOnly, DateTime Expires);
 
-internal sealed class AccountRecord
+public sealed class AccountRecord
 {
     public string Key { get; set; } = "";
     public string Label { get; set; } = "";
@@ -15,7 +15,7 @@ internal sealed class AccountRecord
     public string Status { get; set; } = "";
 }
 
-internal sealed class ShopRecord
+public sealed class ShopRecord
 {
     public string ShopId { get; set; } = "";
     public string ShopName { get; set; } = "";
@@ -28,7 +28,7 @@ internal sealed class ShopRecord
     public string Error { get; set; } = "";
 }
 
-internal sealed class VaultIndex
+public sealed class VaultIndex
 {
     public List<AccountRecord> Accounts { get; set; } = [];
     public List<ShopRecord> Shops { get; set; } = [];
@@ -38,7 +38,7 @@ internal sealed class VaultIndex
 /// 本机账号库：子账号与各店铺的 Cookie 用 Windows DPAPI（当前用户）加密存放；
 /// index.json 只有店名、编号和状态，不含凭证。
 /// </summary>
-internal sealed class ShopVault
+public sealed class ShopVault
 {
     private static readonly JsonSerializerOptions Json = new()
     {

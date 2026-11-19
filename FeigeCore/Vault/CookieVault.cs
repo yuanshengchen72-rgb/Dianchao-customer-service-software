@@ -4,13 +4,13 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
-namespace FeigeListener;
+namespace FeigeCore.Vault;
 
 /// <summary>
 /// 账号库：直接从 WebView2 用户数据目录读取各店铺 profile 的登录 Cookie，
 /// 不需要启动浏览器。profile 被浏览器占用时退回到导出的 JSON。
 /// </summary>
-internal sealed class CookieVault
+public sealed class CookieVault
 {
     private static readonly string[] Domains = ["jinritemai.com"];
     private readonly string userDataRoot;

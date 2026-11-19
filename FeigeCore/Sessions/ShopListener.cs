@@ -5,18 +5,18 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace FeigeListener;
+namespace FeigeCore.Sessions;
 
-internal sealed class LoginExpiredException(string message) : Exception(message);
+public sealed class LoginExpiredException(string message) : Exception(message);
 
-internal sealed record CommonConfig(string UserAgent, string SdkVersion, string SdkBuild, List<string[]> Env);
+public sealed record CommonConfig(string UserAgent, string SdkVersion, string SdkBuild, List<string[]> Env);
 
-internal sealed record BuyerMessage(
+public sealed record BuyerMessage(
     string Profile, string ShopId, string ShopName, string Conversation, string ServerMessageId,
     string Nickname, string Content, DateTimeOffset SentAt, DateTimeOffset ReceivedAt);
 
 /// <summary>一家店的长连接：取凭证 → 连接 → 30 秒同步 → 解析推送，断线自动重连。只读，不发已读。</summary>
-internal sealed class ShopListener(string profile, CookieContainer initialCookies, Func<Task<CookieContainer?>> reloadCookies,
+public sealed class ShopListener(string profile, CookieContainer initialCookies, Func<Task<CookieContainer?>> reloadCookies,
     CommonConfig common, Action<string> log, Action<BuyerMessage> onBuyerMessage, Action<string, JsonElement> onRaw)
 {
     private CookieContainer cookies = initialCookies;

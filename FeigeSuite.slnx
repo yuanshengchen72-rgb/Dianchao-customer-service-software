@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="FeigeCore.Tests/FeigeCore.Tests.csproj" />
+  <Project Path="FeigeCore/FeigeCore.csproj" />
+  <Project Path="FeigeListener/FeigeListener.csproj" />
+  <Project Path="FeigeWorkbench/FeigeWorkbench.csproj" />
+</Solution>

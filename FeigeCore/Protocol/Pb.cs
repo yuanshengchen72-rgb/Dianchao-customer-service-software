@@ -1,9 +1,9 @@
 using System.Text;
 
-namespace FeigeListener;
+namespace FeigeCore.Protocol;
 
 /// <summary>Minimal protobuf wire-format writer/reader (no schema).</summary>
-internal sealed class PbWriter
+public sealed class PbWriter
 {
     private readonly MemoryStream buffer = new();
 
@@ -26,12 +26,12 @@ internal sealed class PbWriter
     public byte[] ToArray() => buffer.ToArray();
 }
 
-internal readonly record struct PbField(int Number, int WireType, ulong Varint, ReadOnlyMemory<byte> Data)
+public readonly record struct PbField(int Number, int WireType, ulong Varint, ReadOnlyMemory<byte> Data)
 {
     public string Text => Encoding.UTF8.GetString(Data.Span);
 }
 
-internal static class Pb
+public static class Pb
 {
     public static List<PbField> Parse(ReadOnlyMemory<byte> data)
     {

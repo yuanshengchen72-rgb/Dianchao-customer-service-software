@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 
-namespace FeigeListener;
+namespace FeigeCore.Login;
 
-internal sealed record BatchLoginResult(string AccountKey, int Visible, int Succeeded, int Attempted, TimeSpan Elapsed, List<ShopRecord> Shops);
+public sealed record BatchLoginResult(string AccountKey, int Visible, int Succeeded, int Attempted, TimeSpan Elapsed, List<ShopRecord> Shops);
 
 /// <summary>用一个已登录子账号的 Cookie 批量登录名下店铺，写入账号库（命令行和工作台共用）。</summary>
-internal static class BatchLogin
+public static class BatchLogin
 {
     public static async Task<BatchLoginResult> RunAsync(ShopVault vault, CookieContainer account, string userAgent,
         string label, Func<ShopEntry, bool> select, int concurrency, Action<string> log, CancellationToken ct)

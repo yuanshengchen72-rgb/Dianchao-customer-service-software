@@ -2,13 +2,13 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 
-namespace FeigeListener;
+namespace FeigeCore.Login;
 
-internal sealed record ShopEntry(string ShopId, string ShopName, string SubjectId, string MemberId, bool CanLogin);
+public sealed record ShopEntry(string ShopId, string ShopName, string SubjectId, string MemberId, bool CanLogin);
 
-internal sealed record AccountProbe(string SecUserId, List<string> SsoHosts, List<ShopEntry> Shops);
+public sealed record AccountProbe(string SecUserId, List<string> SsoHosts, List<ShopEntry> Shops);
 
-internal sealed class ShopLoginException(string message, bool accountExpired = false) : Exception(message)
+public sealed class ShopLoginException(string message, bool accountExpired = false) : Exception(message)
 {
     public bool AccountExpired { get; } = accountExpired;
 }
@@ -18,7 +18,7 @@ internal sealed class ShopLoginException(string message, bool accountExpired = f
 /// 账号级 probe 一次（getallshop、sso_mode、check_login），每家店 subject/login → callback → chooseshop → 身份校验。
 /// 不保存、不填写密码；Cookie 和 ticket 不进日志。
 /// </summary>
-internal static class ShopLoginClient
+public static class ShopLoginClient
 {
     private const string Origin = "https://fxg.jinritemai.com";
     private static readonly string[] Business = ["PHPSESSID", "PHPSESSID_SS", "ecom_us_lt", "ecom_us_lt_ss", "ucas_c0", "ucas_c0_ss"];

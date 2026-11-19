@@ -8,7 +8,10 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using FeigeListener;
+using FeigeCore.Protocol;
+using FeigeCore.Sessions;
+using FeigeCore.Login;
+using FeigeCore.Vault;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 var command = args.Length > 0 && !args[0].StartsWith("--") ? args[0] : "help";

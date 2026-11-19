@@ -1,3 +1,6 @@
-// WPF 项目的隐式 using 不含这两个命名空间，监听代码需要。
 global using System.IO;
 global using System.Net.Http;
+global using FeigeCore.Protocol;
+global using FeigeCore.Sessions;
+global using FeigeCore.Login;
+global using FeigeCore.Vault;

@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net;
 
-namespace FeigeListener;
+namespace FeigeCore.Login;
 
 /// <summary>店铺掉登录时用所属子账号重登；同一子账号的探测结果缓存 1 分钟，子账号失效后 5 分钟内不再尝试。</summary>
-internal sealed class AccountRelogin(ShopVault vault, string userAgent, Action<string> log)
+public sealed class AccountRelogin(ShopVault vault, string userAgent, Action<string> log)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
     private readonly ConcurrentDictionary<string, (DateTime At, AccountProbe? Probe, CookieContainer? Jar)> cache = new();
