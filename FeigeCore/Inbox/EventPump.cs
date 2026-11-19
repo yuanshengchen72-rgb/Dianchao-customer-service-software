@@ -23,6 +23,9 @@ public sealed class EventPump(ChannelReader<FeigeEvent> reader, InboxService inb
     /// <summary>受影响的店铺、本批新收到的买家消息。在后台线程触发。</summary>
     public event Action<IReadOnlyCollection<string>, IReadOnlyList<ChatMessageEvent>>? Changed;
 
+    /// <summary>每 10 分钟淘汰一次 24 小时无活动的会话。</summary>
+    private DateTimeOffset lastPrune = DateTimeOffset.Now;
+
     public async Task RunAsync(CancellationToken ct)
     {
         var batch = new List<FeigeEvent>(batchSize);
@@ -68,6 +71,11 @@ public sealed class EventPump(ChannelReader<FeigeEvent> reader, InboxService inb
                 {
                     log($"事件处理失败（{e.GetType().Name} 店铺 {e.ShopId}）：{ex.Message}");
                 }
+            }
+            if (DateTimeOffset.Now - lastPrune > TimeSpan.FromMinutes(10))
+            {
+                lastPrune = DateTimeOffset.Now;
+                inbox.Prune(lastPrune, TimeSpan.FromHours(24));
             }
             // 逐行保存：一行失败不影响其他店铺
             foreach (var row in inbox.Dirty())

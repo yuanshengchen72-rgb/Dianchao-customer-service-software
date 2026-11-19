@@ -25,6 +25,7 @@ public sealed class InboxService
         public string Ticket = "";
         public string Flag = "";
         public DateTimeOffset? LastReplyAt;
+        public DateTimeOffset LastActive;
         public readonly List<DateTimeOffset> Pending = [];
         public readonly HashSet<string> Seen = [];
         public readonly Queue<string> SeenOrder = new();
@@ -42,6 +43,9 @@ public sealed class InboxService
     }
 
     private readonly Dictionary<(string, string), Conv> convs = [];
+    // 按店索引：全部会话、只含等待中的会话。列表读取只看等待索引，不随历史会话数增长变慢。
+    private readonly Dictionary<string, Dictionary<string, Conv>> byShop = [];
+    private readonly Dictionary<string, HashSet<Conv>> waitingByShop = [];
     private readonly Dictionary<string, string> shopFlags = [];
     private readonly HashSet<(string, string)> dirty = [];
 
@@ -57,6 +61,8 @@ public sealed class InboxService
             c.Ticket = r.Ticket;
             c.Flag = "restart";
             for (var i = 0; i < Math.Max(1, r.Unreplied); i++) c.Pending.Add(since);
+            c.LastActive = r.LastAt;
+            Track(c);
         }
         dirty.Clear();
     }
@@ -64,8 +70,27 @@ public sealed class InboxService
     private Conv GetConv(string shop, string conv)
     {
         if (!convs.TryGetValue((shop, conv), out var c))
+        {
             convs[(shop, conv)] = c = new Conv { ShopId = shop, ConvId = conv };
+            if (!byShop.TryGetValue(shop, out var map)) byShop[shop] = map = [];
+            map[conv] = c;
+        }
         return c;
+    }
+
+    /// <summary>会话等待状态变化后更新按店索引。</summary>
+    private void Track(Conv c)
+    {
+        if (c.Pending.Count > 0)
+        {
+            if (!waitingByShop.TryGetValue(c.ShopId, out var set)) waitingByShop[c.ShopId] = set = [];
+            set.Add(c);
+        }
+        else if (waitingByShop.TryGetValue(c.ShopId, out var set))
+        {
+            set.Remove(c);
+            if (set.Count == 0) waitingByShop.Remove(c.ShopId);
+        }
     }
 
     /// <summary>处理一个事件，返回受影响的店铺。</summary>
@@ -78,6 +103,7 @@ public sealed class InboxService
                 var c = GetConv(m.ShopId, m.Conversation);
                 if (!c.MarkSeen(m.ServerMessageId)) return [];
                 if (m.Ticket != "") c.Ticket = m.Ticket;
+                if (m.At > c.LastActive) c.LastActive = m.At;
                 switch (m.Sender)
                 {
                     case SenderKind.Buyer:
@@ -98,6 +124,7 @@ public sealed class InboxService
                     default:
                         return [];
                 }
+                Track(c);
                 dirty.Add((c.ShopId, c.ConvId));
                 return [m.ShopId];
             }
@@ -107,9 +134,11 @@ public sealed class InboxService
                 var c = GetConv(end.ShopId, end.Conversation);
                 if (end.EventId != "" && !c.MarkSeen(end.EventId)) return [];
                 if (c.LastReplyAt is null || end.At > c.LastReplyAt) c.LastReplyAt = end.At;
+                if (end.At > c.LastActive) c.LastActive = end.At;
                 var removed = c.Pending.RemoveAll(t => t <= end.At);
                 if (removed == 0) return [];
                 if (c.Pending.Count == 0) c.Flag = "";
+                Track(c);
                 dirty.Add((c.ShopId, c.ConvId));
                 return [end.ShopId];
             }
@@ -125,12 +154,14 @@ public sealed class InboxService
     {
         c.Pending.Clear();
         c.Flag = "";
+        Track(c);
         dirty.Add((c.ShopId, c.ConvId));
     }
 
     public void MarkHandled(string shopId, string? convId = null)
     {
-        foreach (var c in convs.Values.Where(c => c.ShopId == shopId && (convId == null || c.ConvId == convId)).ToList())
+        if (!byShop.TryGetValue(shopId, out var map)) return;
+        foreach (var c in map.Values.Where(c => convId == null || c.ConvId == convId).ToList())
             Clear(c);
     }
 
@@ -138,14 +169,12 @@ public sealed class InboxService
     public void ClearFlag(string shopId) => shopFlags.Remove(shopId);
 
     public IReadOnlyList<ShopInbox> Waiting() =>
-        convs.Values.Where(c => c.Pending.Count > 0).Select(c => c.ShopId).Distinct()
-            .Select(s => Get(s)!).OrderBy(s => s.OldestWaiting).ThenBy(s => s.ShopId, StringComparer.Ordinal).ToList();
+        waitingByShop.Keys.Select(s => Get(s)!).OrderBy(s => s.OldestWaiting).ThenBy(s => s.ShopId, StringComparer.Ordinal).ToList();
 
     public ShopInbox? Get(string shopId)
     {
-        var waiting = convs.Values.Where(c => c.ShopId == shopId && c.Pending.Count > 0).ToList();
         shopFlags.TryGetValue(shopId, out var shopFlag);
-        if (waiting.Count == 0)
+        if (!waitingByShop.TryGetValue(shopId, out var waiting) || waiting.Count == 0)
             return shopFlag == null ? null : new ShopInbox(shopId, 0, null, "", "", null, shopFlag);
         var latest = waiting.MaxBy(c => c.LastAt)!;
         var flag = shopFlag ?? (waiting.Any(c => c.Flag == "restart") ? "restart" : "");
@@ -154,7 +183,26 @@ public sealed class InboxService
 
     /// <summary>等待最久的买家昵称（点店铺时自动点开这个会话）。</summary>
     public string? OldestWaitingNick(string shopId) =>
-        convs.Values.Where(c => c.ShopId == shopId && c.Pending.Count > 0).MinBy(c => c.Pending.Min())?.Nick;
+        waitingByShop.TryGetValue(shopId, out var set) ? set.MinBy(c => c.Pending.Min())?.Nick : null;
+
+    /// <summary>
+    /// 淘汰超过 <paramref name="idle"/> 没有活动、且不在等待的会话（含其去重记录），防止长时间运行后内存和读取耗时增长。
+    /// 尚未落库的会话保留到下次。返回淘汰数量。
+    /// </summary>
+    public int Prune(DateTimeOffset now, TimeSpan idle)
+    {
+        var stale = convs.Values.Where(c => c.Pending.Count == 0 && now - c.LastActive > idle && !dirty.Contains((c.ShopId, c.ConvId))).ToList();
+        foreach (var c in stale)
+        {
+            convs.Remove((c.ShopId, c.ConvId));
+            if (byShop.TryGetValue(c.ShopId, out var map))
+            {
+                map.Remove(c.ConvId);
+                if (map.Count == 0) byShop.Remove(c.ShopId);
+            }
+        }
+        return stale.Count;
+    }
 
     /// <summary>自上次调用以来变化的会话（供落库）。</summary>
     public IReadOnlyList<ConversationRow> Dirty()

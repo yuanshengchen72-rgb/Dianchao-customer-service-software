@@ -60,4 +60,42 @@ public sealed class LoadTests : IDisposable
             $"{DateTime.Now:O} 6000 events in {watch.ElapsedMilliseconds} ms; list refresh P95 {p95:N1} ms\n");
         Assert.True(p95 < 50, $"列表刷新 P95 {p95:N1} ms 超过 50 ms");
     }
+
+    [Fact]
+    public void ListReadsStayFastWithFiftyThousandConversations()
+    {
+        var t0 = DateTimeOffset.Now.AddHours(-40); // 全部历史会话都早于 24 小时
+        var inbox = new InboxService([]);
+        var n = 0;
+        // 5 万个已回复的历史会话 + 300 个等待中的会话
+        for (var i = 0; i < 50_000; i++)
+        {
+            var shop = $"s{i % 300}";
+            inbox.Apply(new ChatMessageEvent(shop, $"h{i}", $"b{n++}", SenderKind.Buyer, "买家", "在吗", 1000, t0.AddSeconds(i), "tk"));
+            inbox.Apply(new ChatMessageEvent(shop, $"h{i}", $"r{n++}", SenderKind.HumanAgent, "", "好的", 1000, t0.AddSeconds(i + 1), "tk"));
+        }
+        for (var s = 0; s < 300; s++)
+            inbox.Apply(new ChatMessageEvent($"s{s}", $"w{s}", $"w{n++}", SenderKind.Buyer, "买家", "在吗", 1000, DateTimeOffset.Now, "tk"));
+        inbox.Dirty();
+
+        var rows = Enumerable.Range(0, 300).Select(s => new ShopRow($"s{s}", $"店{s}", "a", "小贰", null, "", 0, false)).ToList();
+        var states = rows.ToDictionary(r => r.ShopId, _ => ShopConnState.Online);
+        var times = new List<double>();
+        var sw = new Stopwatch();
+        for (var k = 0; k < 10; k++)
+        {
+            sw.Restart();
+            ShopListQuery.Filter(rows, NavView.All, "", null, states, inbox);
+            foreach (var r in rows) inbox.Get(r.ShopId);
+            inbox.Waiting();
+            times.Add(sw.Elapsed.TotalMilliseconds);
+        }
+        times.Sort();
+        Assert.True(times[^2] < 50, $"5 万会话时列表读取 P90 {times[^2]:N1} ms 超过 50 ms");
+
+        // 淘汰 24 小时无活动且不在等待的会话，等待中的保留
+        var removed = inbox.Prune(DateTimeOffset.Now, TimeSpan.FromHours(24));
+        Assert.True(removed > 40_000, $"只淘汰了 {removed} 个");
+        Assert.Equal(300, inbox.Waiting().Count);
+    }
 }
