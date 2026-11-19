@@ -65,6 +65,15 @@ public class PushParserTests
     public void StatusUpdatesAreNotNewMessages(string fixture) => Assert.Empty(PushParser.Parse(Fixture(fixture), Shop));
 
     [Fact]
+    public void TimeoutCloseEndsConversation()
+    {
+        var e = Assert.IsType<ConversationEndedEvent>(Assert.Single(PushParser.Parse(Fixture("conv_closed_timeout"), Shop)));
+        Assert.Equal("7709842182458377533", e.Conversation);
+        Assert.Equal("timeout", e.Reason);
+        Assert.Equal(Shop, e.ShopId);
+    }
+
+    [Fact]
     public void CorruptFrameYieldsNothing() => Assert.Empty(PushParser.Parse(new byte[] { 0x0A, 0xFF, 0xFF, 0x01 }, Shop));
 
     [Fact]

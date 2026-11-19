@@ -24,10 +24,18 @@ public static class PushParser
             if (msgField is not { WireType: 2 } mf) return [];
             var msg = Pb.Parse(mf.Data);
             var msgType = (int)(msg.First(6)?.Varint ?? 0);
-            if (msgType != 1000) return [];
+            if (msgType is not (1000 or 1005)) return [];
 
             var ext = msg.Map(9);
             var conv = msg.First(5)?.Varint.ToString() ?? "";
+            if (msgType == 1005)
+            {
+                // 会话关闭：如「用户超时未回复，系统关闭会话」（close_type、end_scene_type，子会话状态变为 1）
+                if (conv is "" or "0" || !ext.ContainsKey("close_type")) return [];
+                var reason = ext.GetValueOrDefault("end_scene_type") == "6" ? "timeout" : "closed";
+                var closedAt = DateTimeOffset.FromUnixTimeMilliseconds((long)(msg.First(10)?.Varint ?? 0));
+                return [new ConversationEndedEvent(shopId, conv, reason, closedAt)];
+            }
             var id = ext.GetValueOrDefault("s:server_message_id") is { Length: > 0 } sid ? sid : msg.First(3)?.Varint.ToString() ?? "";
             if (conv is "" or "0" || id == "") return [];
             var at = DateTimeOffset.FromUnixTimeMilliseconds((long)(msg.First(10)?.Varint ?? 0));
