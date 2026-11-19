@@ -362,7 +362,7 @@ public partial class MainWindow : Window
         {
             var core = await EnsurePageReadyAsync(c.ShopId, c.ShopName);
             PageState.Text = $"{c.ShopName}：正在打开买家「{c.Nickname}」的会话…";
-            var r = await PageNavigator.OpenConversationAsync(core, c.Nickname);
+            var r = await FeigeWorkbench.Pages.PageActions.OpenConversationAsync(core, c.Nickname);
             if (chatTarget(c))
                 PageState.Text = r.Ok
                     ? $"{c.ShopName}：已打开买家「{c.Nickname}」的会话，可直接回复"
