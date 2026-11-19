@@ -228,8 +228,17 @@ public sealed class ShopListener(string profile, CookieContainer initialCookies,
         }
     }
 
+    // 开发用：设置 FEIGE_DEV_DUMP_FRAMES=文件路径 时把收到的每个帧追加写入（抓协议样本），安装版不设置
+    private static readonly string? DumpPath = Environment.GetEnvironmentVariable("FEIGE_DEV_DUMP_FRAMES");
+    private static readonly object DumpLock = new();
+
     private void HandleFrame(byte[] raw)
     {
+        if (DumpPath is { Length: > 0 })
+        {
+            lock (DumpLock)
+                File.AppendAllText(DumpPath, $"{DateTimeOffset.Now:O}\t{ShopId}\t{Convert.ToBase64String(raw)}\n");
+        }
         try
         {
             var payload = Pb.Parse(raw).First(8);
