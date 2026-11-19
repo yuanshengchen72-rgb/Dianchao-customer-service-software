@@ -1,0 +1,140 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace FeigeCore.Store;
+
+/// <summary>
+/// 工作台本地数据库（SQLite，WAL）。只存业务状态，凭证仍在账号库。
+/// 打开时文件损坏：改名为 *.corrupt-时间 备份后重建，并写日志。
+/// </summary>
+public sealed class WorkbenchDb : IDisposable
+{
+    private const int CurrentVersion = 1;
+    public SqliteConnection Connection { get; }
+    public int SchemaVersion { get; private set; }
+    internal readonly object Gate = new();
+
+    private WorkbenchDb(SqliteConnection connection) => Connection = connection;
+
+    public static WorkbenchDb Open(string path, Action<string> log)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        try
+        {
+            return OpenChecked(path);
+        }
+        catch (SqliteException ex)
+        {
+            SqliteConnection.ClearAllPools();
+            var backup = $"{path}.corrupt-{DateTime.Now:yyyyMMddHHmmss}";
+            File.Move(path, backup);
+            foreach (var side in new[] { "-wal", "-shm" })
+                if (File.Exists(path + side)) File.Move(path + side, backup + side);
+            log($"数据库文件损坏（{ex.SqliteErrorCode}），已备份为 {Path.GetFileName(backup)} 并重建");
+            return OpenChecked(path);
+        }
+    }
+
+    private static WorkbenchDb OpenChecked(string path)
+    {
+        var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        try
+        {
+            conn.Open();
+            var db = new WorkbenchDb(conn);
+            var check = db.Scalar("PRAGMA quick_check")?.ToString();
+            if (check != "ok") throw new SqliteException("quick_check: " + check, 11);
+            db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
+            db.Migrate();
+            return db;
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
+    }
+
+    private void Migrate()
+    {
+        SchemaVersion = Convert.ToInt32(Scalar("PRAGMA user_version"));
+        if (SchemaVersion >= CurrentVersion) return;
+        using var tx = Connection.BeginTransaction();
+        Exec("""
+            CREATE TABLE IF NOT EXISTS shops(
+              shop_id TEXT PRIMARY KEY, shop_name TEXT NOT NULL, account_key TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '',
+              group_id INTEGER NULL, note TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS conversations(
+              shop_id TEXT NOT NULL, conv_id TEXT NOT NULL, buyer_nick TEXT NOT NULL, last_text TEXT NOT NULL, last_at TEXT NOT NULL,
+              waiting_since TEXT NULL, unreplied INTEGER NOT NULL, ticket TEXT NOT NULL DEFAULT '', flag TEXT NOT NULL DEFAULT '',
+              PRIMARY KEY(shop_id, conv_id));
+            CREATE INDEX IF NOT EXISTS ix_conv_waiting ON conversations(waiting_since) WHERE waiting_since IS NOT NULL;
+            CREATE TABLE IF NOT EXISTS messages(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id TEXT NOT NULL, conv_id TEXT NOT NULL, msg_id TEXT NOT NULL,
+              who TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, UNIQUE(shop_id, conv_id, msg_id));
+            CREATE INDEX IF NOT EXISTS ix_msg_conv ON messages(shop_id, conv_id, at);
+            CREATE TABLE IF NOT EXISTS phrases(id INTEGER PRIMARY KEY AUTOINCREMENT, group_name TEXT NOT NULL, text TEXT NOT NULL,
+              sort INTEGER NOT NULL DEFAULT 0, use_count INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            PRAGMA user_version = 1;
+            """, tx);
+        tx.Commit();
+        SchemaVersion = CurrentVersion;
+    }
+
+    /// <summary>把原型版 conversations.json 导入为历史会话（不恢复等待状态）。只执行一次，返回导入条数。</summary>
+    public int ImportLegacyConversations(string jsonPath)
+    {
+        if (!File.Exists(jsonPath) || Scalar("SELECT value FROM meta WHERE key='legacy_conv_imported'") != null) return 0;
+        var count = 0;
+        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+        lock (Gate)
+        {
+            using var tx = Connection.BeginTransaction();
+            foreach (var e in doc.RootElement.EnumerateArray())
+            {
+                Exec("""
+                    INSERT OR IGNORE INTO conversations(shop_id, conv_id, buyer_nick, last_text, last_at, waiting_since, unreplied)
+                    VALUES($s, $c, $n, $t, $a, NULL, 0)
+                    """, tx,
+                    ("$s", e.GetProperty("ShopId").GetString()!), ("$c", e.GetProperty("Conversation").GetString()!),
+                    ("$n", e.GetProperty("Nickname").GetString() ?? ""), ("$t", e.GetProperty("LastText").GetString() ?? ""),
+                    ("$a", Iso(DateTimeOffset.Parse(e.GetProperty("LastAt").GetString()!, CultureInfo.InvariantCulture))));
+                count++;
+            }
+            Exec("INSERT OR REPLACE INTO meta(key, value) VALUES('legacy_conv_imported', $v)", tx, ("$v", Iso(DateTimeOffset.Now)));
+            tx.Commit();
+        }
+        return count;
+    }
+
+    internal static string Iso(DateTimeOffset t) => t.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+    internal static DateTimeOffset FromIso(string s) => DateTimeOffset.Parse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+    internal SqliteCommand Command(string sql, SqliteTransaction? tx, params (string Name, object? Value)[] args)
+    {
+        var cmd = Connection.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.Transaction = tx;
+        foreach (var (name, value) in args) cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+        return cmd;
+    }
+
+    internal int Exec(string sql, SqliteTransaction? tx = null, params (string, object?)[] args)
+    {
+        using var cmd = Command(sql, tx, args);
+        return cmd.ExecuteNonQuery();
+    }
+
+    internal object? Scalar(string sql, params (string, object?)[] args)
+    {
+        using var cmd = Command(sql, null, args);
+        var v = cmd.ExecuteScalar();
+        return v is DBNull ? null : v;
+    }
+
+    public void Dispose() => Connection.Dispose();
+}
