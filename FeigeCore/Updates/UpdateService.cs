@@ -12,7 +12,7 @@ public sealed record ReleaseInfo(string Version, string FileName, string Downloa
 /// 只接受 HTTPS 且主机在白名单内的下载地址；下载后校验长度和 SHA-256，失败不留文件。
 /// </summary>
 public sealed class UpdateService(HttpClient http, Uri manifestUrl, IReadOnlyCollection<string> allowedHosts,
-    string currentVersion, string downloadDir)
+    string currentVersion, string downloadDir, Action<string>? log = null)
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
@@ -23,13 +23,27 @@ public sealed class UpdateService(HttpClient http, Uri manifestUrl, IReadOnlyCol
         {
             var text = await http.GetStringAsync(manifestUrl, ct);
             var r = JsonSerializer.Deserialize<ReleaseInfo>(text, Json);
-            if (r == null || string.IsNullOrWhiteSpace(r.Version) || r.Length <= 0 || r.Sha256.Length != 64) return null;
+            if (r is not { Version.Length: > 0, Length: > 0, Sha256.Length: 64, DownloadUrl.Length: > 0 })
+            {
+                log?.Invoke("更新清单缺少必要字段，忽略");
+                return null;
+            }
             if (!Uri.TryCreate(r.DownloadUrl, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps ||
-                !allowedHosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase)) return null;
+                !allowedHosts.Contains(url.Host, StringComparer.OrdinalIgnoreCase) ||
+                !url.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                log?.Invoke($"更新包地址不可信（{url?.Host}），忽略");
+                return null;
+            }
             return CompareVersions(r.Version, currentVersion) > 0 ? r : null;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"检查更新失败：{ex.GetType().Name} {ex.Message}");
             return null;
         }
     }

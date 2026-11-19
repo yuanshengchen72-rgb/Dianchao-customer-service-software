@@ -25,13 +25,34 @@ public sealed class UpdateServiceTests : IDisposable
          "length":{{length ?? Payload.Length}},"releaseNotes":"修复","required":false,"publishedAt":"2026-11-20T10:00:00+08:00"}
         """;
 
+    private readonly List<string> logs = [];
+
     private UpdateService Svc(string manifest, byte[]? payload = null, bool breakDownload = false) =>
         new(new HttpClient(new Stub(req =>
         {
             if (req.RequestUri == Manifest) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) };
             if (breakDownload) throw new HttpRequestException("connection reset");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload ?? Payload) };
-        })), Manifest, ["updates.example.com"], "1.0.0", dir);
+        })), Manifest, ["updates.example.com"], "1.0.0", dir, logs.Add);
+
+    [Fact]
+    public async Task ManifestMissingFieldsReturnsNullAndLogs()
+    {
+        var r = await Svc("""{"version":"1.0.1","downloadUrl":"https://updates.example.com/a.exe","length":10}""").CheckAsync(CancellationToken.None);
+        Assert.Null(r);
+        Assert.NotEmpty(logs);
+    }
+
+    [Fact]
+    public async Task MalformedManifestIsLogged()
+    {
+        Assert.Null(await Svc("{not json").CheckAsync(CancellationToken.None));
+        Assert.Contains(logs, l => l.Contains("更新"));
+    }
+
+    [Fact]
+    public async Task NonExeInstallerIsRejected() =>
+        Assert.Null(await Svc(Json("1.0.1", "https://updates.example.com/feige-workbench/setup.bat")).CheckAsync(CancellationToken.None));
 
     [Fact]
     public void CompareVersionsIsNumeric()

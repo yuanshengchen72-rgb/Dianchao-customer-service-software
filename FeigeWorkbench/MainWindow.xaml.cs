@@ -626,7 +626,7 @@ public partial class MainWindow : Window
         var manifest = settings!.Get("updateManifest", UpdateConfig.ManifestUrl);
         if (string.IsNullOrWhiteSpace(manifest) || !Uri.TryCreate(manifest, UriKind.Absolute, out var url)) return;
         updater ??= new UpdateService(new HttpClient { Timeout = TimeSpan.FromMinutes(10) }, url, UpdateConfig.AllowedHosts, version,
-            Path.Combine(DataRoot, "updates"));
+            Path.Combine(DataRoot, "updates"), Log);
         while (!stop.IsCancellationRequested)
         {
             pendingRelease = await updater.CheckAsync(stop.Token);
