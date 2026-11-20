@@ -24,6 +24,25 @@ public sealed partial class ShopRowViewModel : ObservableObject
     [ObservableProperty] private string agentStatusText = "";
     [ObservableProperty] private string agentStatusFore = "#6A7E89";
     [ObservableProperty] private string agentStatusBack = "#00000000";
+    [ObservableProperty] private string waitColor = "#D98100";
+
+    private static readonly string[] AvatarPalette = ["#E5683F", "#3C8DDC", "#2FA37A", "#8A63D2", "#D9497A", "#C98A12", "#2A9DB0", "#5B6FD8"];
+
+    /// <summary>头像上显示的店名首字。</summary>
+    public string Initial => Name.Length == 0 ? "店" : char.IsSurrogate(Name[0]) && Name.Length > 1 ? Name[..2] : Name[..1];
+
+    /// <summary>按店铺 ID 固定分配的头像颜色（每次启动都一样）。</summary>
+    public string AvatarColor
+    {
+        get
+        {
+            uint h = 2166136261;
+            foreach (var c in ShopId) h = (h ^ c) * 16777619;
+            return AvatarPalette[h % (uint)AvatarPalette.Length];
+        }
+    }
+
+    partial void OnNameChanged(string value) => OnPropertyChanged(nameof(Initial));
 
     public bool HasWaiting => Waiting > 0;
     partial void OnWaitingChanged(int value) => OnPropertyChanged(nameof(HasWaiting));
@@ -50,6 +69,7 @@ public sealed partial class ShopRowViewModel : ObservableObject
         };
         Waiting = inbox?.WaitingBuyers ?? 0;
         WaitText = inbox?.OldestWaiting is { } oldest ? FormatWait(now - oldest) : "";
+        WaitColor = inbox?.OldestWaiting is { } first && now - first >= TimeSpan.FromMinutes(3) ? "#E5483F" : "#D98100";
         LastLine = Waiting > 0 ? $"{inbox!.LastNick}{(inbox.LastNick == "" ? "" : "：")}{inbox.LastPreview}" : (row.Note == "" ? "" : row.Note);
         FlagText = inbox?.Flag switch
         {

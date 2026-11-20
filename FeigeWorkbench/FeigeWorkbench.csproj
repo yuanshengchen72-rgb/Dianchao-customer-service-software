@@ -9,7 +9,13 @@
     <AssemblyName>飞鸽多店工作台</AssemblyName>
     <RootNamespace>FeigeWorkbench</RootNamespace>
     <Version>1.0.0</Version>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Product>电潮抖店客服平台</Product>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\logo.png" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" />
