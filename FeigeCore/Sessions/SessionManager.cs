@@ -85,6 +85,14 @@ public sealed class SessionManager(Func<ShopRecord, IShopConnection> factory, Ac
         }
     }
 
+    /// <summary>停掉并移除一家店的连接（退出店铺时）。</summary>
+    public async Task StopAsync(string shopId)
+    {
+        if (!running.TryRemove(shopId, out var old)) return;
+        old.Cts.Cancel();
+        try { await old.Task.WaitAsync(TimeSpan.FromSeconds(5)); } catch (TimeoutException) { }
+    }
+
     /// <summary>停掉该店连接并用最新登录资料重新启动（重新登录后调用）。</summary>
     public async Task RestartAsync(ShopRecord shop)
     {

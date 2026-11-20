@@ -86,6 +86,29 @@ public sealed class ShopVault
 
     public void SaveAccount(string key, CookieContainer jar) => Write(Path.Combine(Root, "accounts", key + ".dat"), jar);
     public CookieContainer? LoadAccount(string key) => Read(Path.Combine(Root, "accounts", key + ".dat"));
+    /// <summary>从本机移除一家店：删除加密登录资料和索引记录。</summary>
+    public void RemoveShop(string shopId)
+    {
+        lock (gate)
+        {
+            try { File.Delete(Path.Combine(Root, "shops", shopId + ".dat")); } catch (IOException) { }
+        }
+        Update(ix => ix.Shops.RemoveAll(s => s.ShopId == shopId));
+    }
+
+    /// <summary>从本机移除一个子账号及其名下全部店铺，返回被移除的店铺 ID。</summary>
+    public IReadOnlyList<string> RemoveAccount(string accountKey)
+    {
+        var shops = Load().Shops.Where(s => s.AccountKey == accountKey).Select(s => s.ShopId).ToList();
+        foreach (var id in shops) RemoveShop(id);
+        lock (gate)
+        {
+            try { File.Delete(Path.Combine(Root, "accounts", accountKey + ".dat")); } catch (IOException) { }
+        }
+        Update(ix => ix.Accounts.RemoveAll(a => a.Key == accountKey));
+        return shops;
+    }
+
     public void SaveShop(string shopId, CookieContainer jar) => Write(Path.Combine(Root, "shops", shopId + ".dat"), jar);
     public CookieContainer? LoadShop(string shopId) => Read(Path.Combine(Root, "shops", shopId + ".dat"));
 

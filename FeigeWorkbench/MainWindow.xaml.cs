@@ -627,10 +627,80 @@ public partial class MainWindow : Window
 
     private void RefreshAccounts()
     {
+        AccountPanel.Children.Clear();
         var ix = vault.Load();
-        AccountList.Text = ix.Accounts.Count == 0 ? "还没有登录任何子账号。" : string.Join("\n", ix.Accounts.Select(a =>
-            $"子账号 {(a.Label == "" ? a.Key : a.Label)}：{a.Status}，{ix.Shops.Count(s => s.AccountKey == a.Key && s.Status == "已登录")} 家店铺" +
-            (a.ProbedAt is { } t ? $"（{t:MM-dd HH:mm} 登录）" : "")));
+        if (ix.Accounts.Count == 0)
+        {
+            AccountPanel.Children.Add(new TextBlock { Text = "还没有登录任何子账号。", Foreground = Brushes.Gray });
+            return;
+        }
+        foreach (var a in ix.Accounts)
+        {
+            var count = ix.Shops.Count(s => s.AccountKey == a.Key && s.Status == "已登录");
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var key = a.Key;
+            var name = a.Label == "" ? a.Key : a.Label;
+            var button = new Button { Content = "退出该子账号", Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(10, 3, 10, 3), MinHeight = 0 };
+            button.Click += async (_, _) => await LogoutAccountAsync(key, name, count);
+            DockPanel.SetDock(button, Dock.Right);
+            row.Children.Add(button);
+            row.Children.Add(new TextBlock
+            {
+                VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
+                Text = $"子账号 {name}：{a.Status}，{count} 家店铺" + (a.ProbedAt is { } t ? $"（{t:MM-dd HH:mm} 登录）" : ""),
+            });
+            AccountPanel.Children.Add(row);
+        }
+    }
+
+    private async void LogoutShop_Click(object sender, RoutedEventArgs e)
+    {
+        if (menuRow == null) return;
+        if (MessageBox.Show(this, $"退出店铺「{menuRow.Name}」？\n会先把本店客服设为离线，再断开连接，并删除本机保存的该店登录和消息记录。\n以后需要时可用「登录子账号」重新添加。",
+                "退出店铺", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        await RemoveShopsAsync([menuRow.ShopId], removeAccount: null);
+    }
+
+    private async Task LogoutAccountAsync(string accountKey, string name, int count)
+    {
+        if (MessageBox.Show(this, $"退出子账号「{name}」及名下 {count} 家店铺？\n会先把这些店的客服设为离线，再断开连接，并删除本机保存的登录和消息记录。",
+                "退出子账号", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        var ids = vault.Load().Shops.Where(s => s.AccountKey == accountKey).Select(s => s.ShopId).ToList();
+        await RemoveShopsAsync(ids, removeAccount: accountKey);
+        RefreshAccounts();
+    }
+
+    /// <summary>退出店铺：客服设为离线（尽力而为）→ 断开连接 → 关页面 → 删除本机登录资料、店铺与会话记录。</summary>
+    private async Task RemoveShopsAsync(IReadOnlyList<string> shopIds, string? removeAccount)
+    {
+        var offlineFailed = 0;
+        var gate = new SemaphoreSlim(8);
+        await Task.WhenAll(shopIds.Select(async id =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                if (sessions != null && !(await sessions.SetStatusAsync(id, AgentStatus.Offline, stop.Token)).Ok) Interlocked.Increment(ref offlineFailed);
+                if (sessions != null) await sessions.StopAsync(id);
+            }
+            finally { gate.Release(); }
+        }));
+        foreach (var id in shopIds)
+        {
+            pages?.Close(id);
+            if (removeAccount == null) vault.RemoveShop(id);
+            shopRepo!.Delete(id);
+            convRepo!.DeleteShop(id);
+            lock (inbox) inbox.RemoveShop(id);
+            rowById.Remove(id);
+        }
+        if (removeAccount != null) vault.RemoveAccount(removeAccount);
+        ReloadShops();
+        Refresh();
+        UpdateStatus();
+        var msg = $"已退出 {shopIds.Count} 家店铺" + (offlineFailed > 0 ? $"（其中 {offlineFailed} 家设离线失败，可到飞鸽后台确认客服状态）" : "");
+        PageState.Text = msg;
+        Log(msg);
     }
 
     private void OpenLogFolder_Click(object sender, RoutedEventArgs e) =>

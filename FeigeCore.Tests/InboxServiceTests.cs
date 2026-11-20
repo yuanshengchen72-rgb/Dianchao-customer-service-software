@@ -162,6 +162,18 @@ public class InboxServiceTests
     }
 
     [Fact]
+    public void RemoveShopForgetsItsConversations()
+    {
+        var inbox = new InboxService([]);
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0));
+        inbox.Apply(Msg("s2", "c2", SenderKind.Buyer, 5));
+        inbox.RemoveShop("s1");
+        Assert.Equal(["s2"], inbox.Waiting().Select(w => w.ShopId));
+        Assert.Null(inbox.Get("s1"));
+        Assert.DoesNotContain(inbox.Dirty(), r => r.ShopId == "s1");
+    }
+
+    [Fact]
     public void MaybeMissedFlagIsSetAndClearedOnOpen()
     {
         var inbox = new InboxService([]);

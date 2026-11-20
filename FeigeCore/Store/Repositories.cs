@@ -49,6 +49,7 @@ public sealed class ShopRepository(WorkbenchDb db)
         }
     }
 
+    public void Delete(string shopId) { lock (db.Gate) db.Exec("DELETE FROM shops WHERE shop_id=$id", null, ("$id", shopId)); }
     public void SetGroup(string shopId, long? groupId) { lock (db.Gate) db.Exec("UPDATE shops SET group_id=$g WHERE shop_id=$id", null, ("$g", groupId), ("$id", shopId)); }
     public void SetNote(string shopId, string note) { lock (db.Gate) db.Exec("UPDATE shops SET note=$n WHERE shop_id=$id", null, ("$n", note), ("$id", shopId)); }
     public void SetAccount(string shopId, string accountKey) { lock (db.Gate) db.Exec("UPDATE shops SET account_key=$a WHERE shop_id=$id", null, ("$a", accountKey), ("$id", shopId)); }
@@ -106,6 +107,16 @@ public sealed class ConversationRepository(WorkbenchDb db)
                   ticket=excluded.ticket, flag=excluded.flag
                 """, tx, ("$s", c.ShopId), ("$c", c.ConvId), ("$n", c.BuyerNick), ("$t", c.LastText), ("$a", WorkbenchDb.Iso(c.LastAt)),
                 ("$w", c.WaitingSince is { } w ? WorkbenchDb.Iso(w) : null), ("$u", c.Unreplied), ("$k", c.Ticket), ("$f", c.Flag));
+    }
+
+    /// <summary>删除一家店的会话和消息记录（退出店铺时）。</summary>
+    public void DeleteShop(string shopId)
+    {
+        lock (db.Gate)
+        {
+            db.Exec("DELETE FROM conversations WHERE shop_id=$s", null, ("$s", shopId));
+            db.Exec("DELETE FROM messages WHERE shop_id=$s", null, ("$s", shopId));
+        }
     }
 
     public ConversationRow? Get(string shopId, string convId) =>

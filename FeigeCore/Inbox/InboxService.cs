@@ -165,6 +165,15 @@ public sealed class InboxService
             Clear(c);
     }
 
+    /// <summary>退出店铺时清掉该店在内存里的全部会话。</summary>
+    public void RemoveShop(string shopId)
+    {
+        if (byShop.Remove(shopId, out var map))
+            foreach (var c in map.Values) { convs.Remove((c.ShopId, c.ConvId)); dirty.Remove((c.ShopId, c.ConvId)); }
+        waitingByShop.Remove(shopId);
+        shopFlags.Remove(shopId);
+    }
+
     /// <summary>打开该店页面时调用：取消“掉线期间可能有遗漏”标记。</summary>
     public void ClearFlag(string shopId) => shopFlags.Remove(shopId);
 

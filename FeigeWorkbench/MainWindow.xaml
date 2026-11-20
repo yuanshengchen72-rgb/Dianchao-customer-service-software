@@ -82,6 +82,7 @@
               <MenuItem Header="备注…" Click="EditNote_Click"/>
               <Separator/>
               <MenuItem Header="重新登录" Click="Relogin_Click"/>
+              <MenuItem Header="退出该店铺…" Click="LogoutShop_Click"/>
               <MenuItem x:Name="BackOfficeMenu" Header="打开商家后台"/>
             </ContextMenu>
           </ListBox.ContextMenu>
@@ -178,7 +179,7 @@
               <Button x:Name="LoginButton" Content="登录子账号" Click="Login_Click"/>
               <TextBlock x:Name="LoginState" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
             </StackPanel>
-            <TextBlock x:Name="AccountList" Margin="0,10,0,0" Foreground="#3E5664" TextWrapping="Wrap"/>
+            <StackPanel x:Name="AccountPanel" Margin="0,10,0,0"/>
             <TextBlock Text="页面与提醒" FontSize="15" FontWeight="SemiBold" Margin="0,24,0,6"/>
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="同时保留官方页面：" VerticalAlignment="Center"/>
