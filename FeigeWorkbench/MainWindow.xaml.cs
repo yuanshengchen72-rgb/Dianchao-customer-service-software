@@ -11,6 +11,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using FeigeCore.Inbox;
+using FeigeCore.Licensing;
 using FeigeCore.Phrases;
 using FeigeCore.Store;
 using FeigeCore.Updates;
@@ -61,6 +62,12 @@ public partial class MainWindow : Window
     private bool loading = true;
     private bool loggingIn;
     private string? openingShop;
+    private const string LicenseCenter = "https://cloud.dianchao1688.com";
+    private const string LicenseProduct = "feige-workbench";
+    private LicenseClient? license;
+    private readonly LicenseStore licenseStore = new(DataRoot);
+    private LicenseSession? licenseSession;
+    private readonly DispatcherTimer licenseTimer = new() { Interval = TimeSpan.FromMinutes(30) };
 
     public MainWindow()
     {
@@ -85,6 +92,16 @@ public partial class MainWindow : Window
     {
         Directory.CreateDirectory(DataRoot);
         Title = $"飞鸽多店工作台 {version}";
+        license = new LicenseClient(new HttpClient { BaseAddress = new Uri(LicenseCenter), Timeout = TimeSpan.FromSeconds(20) }, LicenseProduct, version);
+        Hide();
+        if (!await EnsureLicenseAsync(interactive: true))
+        {
+            Application.Current.Shutdown();
+            return;
+        }
+        Show();
+        licenseTimer.Tick += async (_, _) => await EnsureLicenseAsync(interactive: true);
+        licenseTimer.Start();
         try
         {
             common = JsonSerializer.Deserialize<CommonConfig>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "common.json")),
@@ -144,8 +161,84 @@ public partial class MainWindow : Window
         await CheckUpdateAsync();
     }
 
+    /// <summary>
+    /// 软件账号授权检查：有保存的登录就刷新；断网 72 小时内照常使用；停用、到期、设备不允许时锁定；
+    /// 需要登录时弹出登录窗口，用户选择退出则返回 false。
+    /// </summary>
+    private async Task<bool> EnsureLicenseAsync(bool interactive)
+    {
+        var stored = licenseStore.Load();
+        string? notice = null;
+        if (stored != null)
+        {
+            var r = await license!.RefreshAsync(stored.RefreshToken, licenseStore.InstallationId(), stop.Token);
+            if (r.Ok && r.Session != null)
+            {
+                licenseSession = r.Session;
+                licenseStore.Save(new StoredLicense(r.Session.Login, r.Session.RefreshToken, DateTimeOffset.Now));
+                UpdateAccountInfo();
+                return true;
+            }
+            switch (LicenseGate.Decide(r.Failure, stored.LastVerified, DateTimeOffset.Now))
+            {
+                case LicenseDecision.Allow:
+                    Log($"授权服务器暂时连不上，按离线宽限继续使用（上次验证 {stored.LastVerified:MM-dd HH:mm}）");
+                    UpdateAccountInfo(offline: true);
+                    return true;
+                case LicenseDecision.Locked:
+                    Log($"软件账号不可用：{r.Message}");
+                    licenseStore.Clear();
+                    notice = $"账号不可用：{r.Message}";
+                    break;
+                default:
+                    notice = r.Failure == LicenseFailure.Offline ? "超过 72 小时没有联网验证，请联网后登录" : "登录已失效，请重新登录";
+                    break;
+            }
+            // 运行中被停用：先断开所有店铺连接，再要求重新登录
+            if (sessions != null)
+            {
+                await sessions.DisposeAsync();
+                sessions = null;
+                OnlineState.Text = "软件账号不可用，已断开全部店铺";
+            }
+        }
+        if (!interactive) return false;
+        var dialog = new LicenseWindow(license!, licenseStore, stored?.Login, notice);
+        if (IsVisible) dialog.Owner = this;
+        if (dialog.ShowDialog() != true || dialog.Session == null) return false;
+        licenseSession = dialog.Session;
+        Log($"软件账号登录：{licenseSession.Login}（设备 {licenseSession.ActiveDeviceCount}/{licenseSession.MaxDevices}）");
+        UpdateAccountInfo();
+        if (sessions == null && shopRepo != null) StartSessions();
+        return true;
+    }
+
+    private void UpdateAccountInfo(bool offline = false)
+    {
+        if (AccountInfo == null) return;
+        if (licenseSession == null)
+        {
+            AccountInfo.Text = offline ? "软件账号：离线使用中（连不上授权服务器）" : "软件账号：未登录";
+            return;
+        }
+        var s = licenseSession;
+        AccountInfo.Text = $"软件账号：{(string.IsNullOrEmpty(s.DisplayName) ? s.Login : $"{s.DisplayName}（{s.Login}）")}" +
+            $"\n有效期：{(s.AccountExpiresAt is { } e ? e.ToLocalTime().ToString("yyyy-MM-dd") : "长期")}　·　本账号已登录设备 {s.ActiveDeviceCount}/{s.MaxDevices} 台";
+    }
+
+    private async void SignOut_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "退出软件账号后，本机会断开全部店铺并关闭工作台，下次打开需要重新登录。确定退出？", "退出登录",
+                MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        if (licenseStore.Load() is { } stored) await license!.SignOutAsync(stored.RefreshToken, CancellationToken.None);
+        licenseStore.Clear();
+        Log("软件账号已退出登录");
+        Application.Current.Shutdown();
+    }
+
     private void StartSessions()
     {
+        if (licenseSession == null && licenseStore.Load() == null) return; // 未授权不连店铺
         if (sessions == null)
             sessions = SessionManager.Create(vault, common!, channel!.Writer, Log, settings!.Get("autoOnline", true));
         sessions.StartAll(shopRows.Select(ToRecord));

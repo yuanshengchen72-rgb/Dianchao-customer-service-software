@@ -169,6 +169,9 @@
         <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" Background="{StaticResource Canvas}" VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="28,20" MaxWidth="760" HorizontalAlignment="Left">
             <TextBlock Text="设置" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+            <TextBlock Text="软件账号" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>
+            <TextBlock x:Name="AccountInfo" Foreground="#3E5664" TextWrapping="Wrap"/>
+            <Button Content="退出登录" HorizontalAlignment="Left" Margin="0,8,0,0" Click="SignOut_Click"/>
             <TextBlock Text="子账号与店铺" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,6"/>
             <TextBlock Foreground="{StaticResource Muted}" TextWrapping="Wrap" Text="在抖店官方页面登录一个子账号（账号、密码、验证码由你自己输入，软件不读取、不保存），登录后自动登录并上线名下全部店铺。"/>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
