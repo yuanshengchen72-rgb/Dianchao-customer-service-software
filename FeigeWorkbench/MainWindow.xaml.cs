@@ -563,6 +563,13 @@ public partial class MainWindow : Window
                 item.Click += async (_, _) => await ApplyStatusAsync(ids, status, confirm: true);
                 menu.Items.Add(item);
             }
+            foreach (var open in new[] { true, false })
+            {
+                var item = new MenuItem { Header = $"{label}{(open ? "开启" : "关闭")}官方智能客服", IsEnabled = ids.Count > 0 };
+                var o = open;
+                item.Click += async (_, _) => await ApplyRobotAsync(ids, o);
+                menu.Items.Add(item);
+            }
             var logout = new MenuItem { Header = $"退出{label}店铺…", IsEnabled = ids.Count > 0 };
             logout.Click += async (_, _) => await ConfirmAndRemoveAsync(targets);
             menu.Items.Add(logout);
@@ -613,6 +620,44 @@ public partial class MainWindow : Window
         Log(summary);
         UpdateStatus();
         Refresh();
+    }
+
+    /// <summary>批量开启/关闭平台智能客服（同时最多 8 家），完成后汇报成功和失败数。</summary>
+    private async Task ApplyRobotAsync(IReadOnlyList<string> shopIds, bool open)
+    {
+        if (breakReply == null || shopIds.Count == 0) return;
+        var text = open ? "开启" : "关闭";
+        if (MessageBox.Show(this, $"{text} {shopIds.Count} 家店铺的官方智能客服？" +
+                (open ? "\n按各店原来设置的场景开启（读不到时开启售前和售后）。" : "\n关闭后买家消息全部由人工客服接待。"),
+                "官方智能客服", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        StatusButton.IsEnabled = false;
+        var done = 0;
+        var failed = new List<string>();
+        var gate = new SemaphoreSlim(8);
+        try
+        {
+            await Task.WhenAll(shopIds.Select(async id =>
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    var r = await breakReply.SetRobotAsync(id, open);
+                    if (!r.Ok) lock (failed) failed.Add($"{shopRows.FirstOrDefault(s => s.ShopId == id)?.ShopName ?? id}（{r.Message}）");
+                }
+                finally
+                {
+                    gate.Release();
+                    var n = Interlocked.Increment(ref done);
+                    _ = Dispatcher.BeginInvoke(() => OnlineState.Text = $"正在{text}智能客服… {n}/{shopIds.Count}");
+                }
+            }));
+        }
+        finally { StatusButton.IsEnabled = true; }
+        var summary = $"已{text} {shopIds.Count - failed.Count}/{shopIds.Count} 家的官方智能客服" +
+                      (failed.Count == 0 ? "" : $"，失败 {failed.Count} 家：{string.Join("、", failed.Take(3))}");
+        PageState.Text = summary + "（飞鸽页面需刷新才显示新状态）";
+        Log(summary);
+        UpdateStatus();
     }
 
     // ───────────── 分组 ─────────────

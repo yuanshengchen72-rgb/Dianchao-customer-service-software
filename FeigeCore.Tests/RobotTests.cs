@@ -165,4 +165,36 @@ public class BreakRobotSwitcherTests
         Assert.Empty(api.Calls);
         Assert.Empty(store);
     }
+
+    [Fact]
+    public async Task ManualOpenUsesSavedScenesThenSceneConfigAndStopsBreakFromTouchingIt()
+    {
+        var (sw, api, store) = Make();
+        store["a"] = ["PreSale"];
+        api.Open["a"] = false;
+        api.Open["b"] = false; api.Scenes["b"] = ["AfterSale"];
+        api.Open["c"] = false;
+        Assert.True((await sw.SetAsync("a", true, CancellationToken.None)).Ok);
+        Assert.True((await sw.SetAsync("b", true, CancellationToken.None)).Ok);
+        Assert.True((await sw.SetAsync("c", true, CancellationToken.None)).Ok);
+        Assert.Equal(["open a PreSale", "open b AfterSale", "open c PreSale,AfterSale"], api.Calls);
+        Assert.Empty(store);
+        api.Calls.Clear();
+        await sw.CloseAsync(["a", "b", "c"], CancellationToken.None); // 休息中手动开启的不再自动关
+        Assert.Empty(api.Calls);
+    }
+
+    [Fact]
+    public async Task ManualCloseIsNotReopenedWhenBreakEnds()
+    {
+        var (sw, api, store) = Make();
+        store["a"] = ["PreSale"];
+        api.Open["b"] = true;
+        Assert.True((await sw.SetAsync("a", false, CancellationToken.None)).Ok);
+        Assert.True((await sw.SetAsync("b", false, CancellationToken.None)).Ok);
+        Assert.Empty(store);
+        api.Calls.Clear();
+        await sw.RestoreAsync(CancellationToken.None);
+        Assert.Empty(api.Calls);
+    }
 }

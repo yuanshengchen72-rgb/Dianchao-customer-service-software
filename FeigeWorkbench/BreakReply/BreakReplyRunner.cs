@@ -85,6 +85,10 @@ internal sealed class BreakReplyRunner
             d => settingsRepo.Set(BreakRobotSwitcher.StoreKey, d), log);
     }
 
+    /// <summary>手动开启/关闭一家店的平台智能客服（批量操作用）。</summary>
+    public Task<StatusResult> SetRobotAsync(string shopId, bool open) =>
+        Switcher() is { } sw ? sw.SetAsync(shopId, open, stop) : Task.FromResult(new StatusResult(false, "店铺还没有连接"));
+
     private async Task TickAsync()
     {
         if (ticking) return;

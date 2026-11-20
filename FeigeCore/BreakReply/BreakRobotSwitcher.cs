@@ -50,4 +50,25 @@ public sealed class BreakRobotSwitcher(IRobotApi api, Func<Dictionary<string, st
         }
         checkedShops.Clear();
     }
+
+    /// <summary>
+    /// 手动开启/关闭一家店的智能客服（批量操作用）。开启时优先用休息前记下的场景，其次读当前场景，最后用默认售前+售后。
+    /// 手动操作过的店：从「休息结束要恢复」的记录里去掉，本次休息也不再自动关闭。
+    /// </summary>
+    public async Task<StatusResult> SetAsync(string shop, bool open, CancellationToken ct)
+    {
+        var closed = load();
+        StatusResult r;
+        if (open)
+        {
+            var scenes = closed.TryGetValue(shop, out var saved) ? saved : await api.OpenScenesAsync(shop, ct) ?? RobotClient.DefaultScenes;
+            r = await api.OpenAsync(shop, scenes, ct);
+        }
+        else r = await api.CloseAsync(shop, ct);
+        if (!r.Ok) return r;
+        checkedShops.Add(shop);
+        if (closed.Remove(shop)) save(closed);
+        log($"手动{(open ? "开启" : "关闭")}智能客服（店铺 {shop}）");
+        return r;
+    }
 }
