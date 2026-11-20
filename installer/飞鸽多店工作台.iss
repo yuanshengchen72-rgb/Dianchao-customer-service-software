@@ -8,7 +8,9 @@
 #ifndef OutputDir
   #define OutputDir "..\发布\installer"
 #endif
-#define AppName "飞鸽多店工作台"
+#define AppName "电潮抖店客服平台"
+; 安装目录、程序文件名和安装包文件名沿用旧名，老用户自动更新时原地覆盖，不会多装一份
+#define OldName "飞鸽多店工作台"
 #define AppExe "飞鸽多店工作台.exe"
 
 [Setup]
@@ -17,7 +19,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=店超
-DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultDirName={localappdata}\Programs\{#OldName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=yes
@@ -25,7 +27,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename={#AppName}-安装-{#AppVersion}
+OutputBaseFilename={#OldName}-安装-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -33,6 +35,7 @@ CloseApplications=yes
 RestartApplications=no
 UninstallDisplayIcon={app}\{#AppExe}
 SetupLogging=yes
+SetupIconFile=..\FeigeWorkbench\Assets\app.ico
 
 [Languages]
 Name: "chs"; MessagesFile: "compiler:Default.isl"
@@ -42,7 +45,7 @@ Name: "chs"; MessagesFile: "compiler:Default.isl"
 SetupAppTitle=安装
 SetupWindowTitle=安装 - %1
 WelcomeLabel1=欢迎安装 [name]
-WelcomeLabel2=将在电脑上安装 [name/ver]。%n%n建议先关闭正在运行的工作台。
+WelcomeLabel2=将在电脑上安装 [name/ver]。%n%n建议先关闭正在运行的软件。
 WizardSelectTasks=选择附加任务
 SelectTasksDesc=需要执行哪些附加任务？
 SelectTasksLabel2=选择安装 [name] 时要执行的附加任务，然后点「下一步」。
@@ -76,6 +79,11 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; 改名前的快捷方式（旧名字）在升级时删掉，换成新名字的
+[InstallDelete]
+Type: files; Name: "{userdesktop}\{#OldName}.lnk"
+Type: filesandordirs; Name: "{userprograms}\{#OldName}"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

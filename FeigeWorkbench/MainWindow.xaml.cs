@@ -54,7 +54,7 @@ public partial class MainWindow : Window
     private SessionManager? sessions;
     private PagePool? pages;
     private BreakReplyRunner? breakReply;
-    private string baseTitle = "";
+    private string breakStatus = "";
     private AccountRelogin? relogin;
     private CommonConfig? common;
     private UpdateService? updater;
@@ -94,7 +94,7 @@ public partial class MainWindow : Window
     private async Task StartAsync()
     {
         Directory.CreateDirectory(DataRoot);
-        Title = $"飞鸽多店工作台 {version}";
+        Title = $"电潮抖店客服平台 {version}";
         license = new LicenseClient(new HttpClient { BaseAddress = new Uri(LicenseCenter), Timeout = TimeSpan.FromSeconds(20) }, LicenseProduct, version);
         Hide();
         if (!await EnsureLicenseAsync(interactive: true))
@@ -124,12 +124,12 @@ public partial class MainWindow : Window
         {
             Log($"数据库打开失败：{ex.Message}");
             OnlineState.Text = ex.Message;
-            MessageBox.Show(this, ex.Message, "飞鸽多店工作台无法启动", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, ex.Message, "电潮抖店客服平台无法启动", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         if (db.RecoveredFromCorruption)
             MessageBox.Show(this, "本机数据库文件损坏，已自动备份并重建。店铺登录不受影响；之前的等待状态和快捷短语可能需要重新整理。",
-                "飞鸽多店工作台", MessageBoxButton.OK, MessageBoxImage.Information);
+                "电潮抖店客服平台", MessageBoxButton.OK, MessageBoxImage.Information);
         shopRepo = new ShopRepository(db);
         groupRepo = new GroupRepository(db);
         convRepo = new ConversationRepository(db);
@@ -153,8 +153,7 @@ public partial class MainWindow : Window
         breakReply = new BreakReplyRunner(settings, () => sessions, pages, inbox,
             id => shopRows.FirstOrDefault(s => s.ShopId == id)?.ShopName ?? id, Log, stop.Token);
         pump.Classify = breakReply.Classify;
-        baseTitle = Title;
-        breakReply.Status += s => Title = s == "" ? baseTitle : $"{baseTitle} · {s}";
+        breakReply.Status += s => { breakStatus = s; UpdateTitle(); };
 
         LoadSettingsView(maxPages);
         LoadBackOffice();
@@ -237,7 +236,7 @@ public partial class MainWindow : Window
 
     private async void SignOut_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "退出软件账号后，本机会断开全部店铺并关闭工作台，下次打开需要重新登录。确定退出？", "退出登录",
+        if (MessageBox.Show(this, "退出软件账号后，本机会断开全部店铺并关闭软件，下次打开需要重新登录。确定退出？", "退出登录",
                 MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         if (licenseStore.Load() is { } stored) await license!.SignOutAsync(stored.RefreshToken, CancellationToken.None);
         licenseStore.Clear();
@@ -269,6 +268,12 @@ public partial class MainWindow : Window
     }
 
     // ───────────── 列表 ─────────────
+
+    private int lastWaitingBuyers;
+
+    /// <summary>标题：等待买家数 + 软件名 + 自动回复状态。</summary>
+    private void UpdateTitle() =>
+        Title = (lastWaitingBuyers > 0 ? $"（{lastWaitingBuyers}）" : "") + $"电潮抖店客服平台 {version}" + (breakStatus == "" ? "" : $" · {breakStatus}");
 
     private void OnInboxChanged(IReadOnlyList<ChatMessageEvent> buyers)
     {
@@ -324,7 +329,8 @@ public partial class MainWindow : Window
         WaitingBadgeText.Text = waitingShops.ToString();
         OfflineBadge.Visibility = offline > 0 ? Visibility.Visible : Visibility.Collapsed;
         OfflineBadgeText.Text = offline.ToString();
-        Title = waitingBuyers > 0 ? $"（{waitingBuyers}）飞鸽多店工作台 {version}" : $"飞鸽多店工作台 {version}";
+        lastWaitingBuyers = waitingBuyers;
+        UpdateTitle();
         EmptyHint.Text = rows.Count > 0 ? "" : view switch
         {
             NavView.Waiting => shopRows.Count == 0 ? "还没有店铺。到「设置」里点「登录子账号」，登录后自动添加名下全部店铺。" : "暂时没有待回复的买家",

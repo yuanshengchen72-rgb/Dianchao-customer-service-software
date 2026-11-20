@@ -12,7 +12,7 @@ public partial class App : Application
         single = new Mutex(true, @"Local\DouDianFeigeWorkbench", out var first);
         if (!first)
         {
-            MessageBox.Show("飞鸽多店工作台已经在运行了，请在任务栏里找到它。", "飞鸽多店工作台");
+            MessageBox.Show("电潮抖店客服平台已经在运行了，请在任务栏里找到它。", "电潮抖店客服平台");
             Shutdown();
             return;
         }
