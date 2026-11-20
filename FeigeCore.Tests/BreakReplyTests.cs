@@ -57,42 +57,34 @@ public class BreakReplyPolicyTests
         new("s1", conv, Guid.NewGuid().ToString(), sender, nick, text, 1000, at ?? Now.AddSeconds(-5), "");
 
     [Fact]
-    public void RepliesOncePerConversationPerBreak()
+    public void RepliesToEveryBuyerMessageInsidePeriod()
     {
-        var p = new BreakReplyPolicy();
-        Assert.True(p.ShouldReply(On, Msg(SenderKind.Buyer), Now));
-        Assert.False(p.ShouldReply(On, Msg(SenderKind.Buyer), Now.AddMinutes(1)));
-        Assert.True(p.ShouldReply(On, Msg(SenderKind.Buyer, conv: "c2"), Now));
-        // 第二天的休息时间算新的一次
-        Assert.True(p.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.AddDays(1)), Now.AddDays(1).AddSeconds(5)));
+        Assert.True(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.Buyer), Now));
+        Assert.True(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.Buyer), Now.AddMinutes(1)));
+        Assert.True(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.AddDays(1)), Now.AddDays(1).AddSeconds(5)));
     }
 
     [Fact]
     public void SkipsWhenOffOutsideOrNotBuyer()
     {
-        var p = new BreakReplyPolicy();
-        Assert.False(p.ShouldReply(On with { Enabled = false }, Msg(SenderKind.Buyer), Now));
-        Assert.False(p.ShouldReply(On with { Text = "  " }, Msg(SenderKind.Buyer), Now));
-        Assert.False(p.ShouldReply(On, Msg(SenderKind.HumanAgent), Now));
-        Assert.False(p.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.AddHours(2)), Now.AddHours(2)));
+        Assert.False(BreakReplyPolicy.ShouldReply(On with { Enabled = false }, Msg(SenderKind.Buyer), Now));
+        Assert.False(BreakReplyPolicy.ShouldReply(On with { Text = "  " }, Msg(SenderKind.Buyer), Now));
+        Assert.False(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.HumanAgent), Now));
+        Assert.False(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.AddHours(2)), Now.AddHours(2)));
     }
 
     [Fact]
-    public void SkipsMessagesFromBeforeBreakOrTooOld()
+    public void SkipsMessagesFromBeforePeriodOrTooOld()
     {
-        var p = new BreakReplyPolicy();
-        Assert.False(p.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.Date.AddHours(11).AddMinutes(59)), Now));
-        Assert.False(p.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.AddMinutes(-11)), Now));
+        Assert.False(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.Date.AddHours(11).AddMinutes(59)), Now));
+        Assert.False(BreakReplyPolicy.ShouldReply(On, Msg(SenderKind.Buyer, at: Now.AddMinutes(-11)), Now));
     }
 
     [Fact]
-    public void ForgetAllowsRetry()
+    public void FormatRoundTrips()
     {
-        var p = new BreakReplyPolicy();
-        var m = Msg(SenderKind.Buyer);
-        Assert.True(p.ShouldReply(On, m, Now));
-        p.Forget(On, m, Now);
-        Assert.True(p.ShouldReply(On, Msg(SenderKind.Buyer), Now));
+        var (p, _) = BreakSchedule.Parse("12:00-14:00\n22:30-08:00");
+        Assert.Equal("12:00-14:00\n22:30-08:00", BreakSchedule.Format(p));
     }
 
     [Fact]

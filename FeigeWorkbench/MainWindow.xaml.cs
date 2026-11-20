@@ -722,6 +722,11 @@ public partial class MainWindow : Window
         if (w.ShowDialog() == true && w.Result != null) breakReply.Save(w.Result);
     }
 
+    private async void RobotAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string tag }) await ApplyRobotAsync(shopRows.Select(s => s.ShopId).ToList(), tag == "open");
+    }
+
     private void RefreshAccounts()
     {
         AccountPanel.Children.Clear();

@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace FeigeCore.BreakReply;
 
-/// <summary>休息时间自动回复的设置（存在设置键 <see cref="Key"/>）。</summary>
+/// <summary>自动回复的设置（存在设置键 <see cref="Key"/>）。只在设置的时间段里回复。</summary>
 public sealed record BreakReplySettings
 {
     public const string Key = "breakReply";
@@ -10,8 +10,6 @@ public sealed record BreakReplySettings
     /// <summary>每行一段，如「12:00-14:00」；可跨零点。</summary>
     public string Periods { get; init; } = "12:00-14:00";
     public string Text { get; init; } = "";
-    /// <summary>休息开始关闭平台智能客服，结束后按原场景恢复。</summary>
-    public bool ToggleRobot { get; init; } = true;
 }
 
 public sealed record BreakPeriod(TimeOnly Start, TimeOnly End);
@@ -46,6 +44,12 @@ public static partial class BreakSchedule
         return true;
     }
 
+    /// <summary>把时间段写回设置用的文字（每行「HH:mm-HH:mm」）。</summary>
+    public static string Format(IEnumerable<BreakPeriod> periods) =>
+        string.Join("\n", periods.Select(p => Hm(p.Start) + "-" + Hm(p.End)));
+
+    private static string Hm(TimeOnly t) => t.ToString("HH\\:mm", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>当前所在休息段的开始时刻；不在休息时间返回 null。</summary>
     public static DateTimeOffset? CurrentStart(IReadOnlyList<BreakPeriod> periods, DateTimeOffset now)
     {
@@ -65,26 +69,16 @@ public static partial class BreakSchedule
 }
 
 /// <summary>
-/// 判断哪些买家消息要自动回复：休息时段内、本次休息开始之后发出、10 分钟以内，同一会话每次休息只回一次。
-/// 线程不安全，由界面线程调用。
+/// 判断哪些买家消息要自动回复：开启、在设置的时间段内、消息在本时间段开始之后发出且在 10 分钟以内。每条买家消息都回。
 /// </summary>
 public sealed class BreakReplyPolicy
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(10);
-    private readonly HashSet<(string, string, DateTimeOffset)> replied = [];
 
-    public bool ShouldReply(BreakReplySettings s, ChatMessageEvent m, DateTimeOffset now)
+    public static bool ShouldReply(BreakReplySettings s, ChatMessageEvent m, DateTimeOffset now)
     {
         if (!s.Enabled || string.IsNullOrWhiteSpace(s.Text) || m.Sender != SenderKind.Buyer) return false;
-        if (Window(s, now) is not { } start || m.At < start || now - m.At > MaxAge) return false;
-        replied.RemoveWhere(k => k.Item3 != start);
-        return replied.Add((m.ShopId, m.Conversation, start));
-    }
-
-    /// <summary>发送失败：允许这一会话下次买家消息时再试。</summary>
-    public void Forget(BreakReplySettings s, ChatMessageEvent m, DateTimeOffset now)
-    {
-        if (Window(s, now) is { } start) replied.Remove((m.ShopId, m.Conversation, start));
+        return Window(s, now) is { } start && m.At >= start && now - m.At <= MaxAge;
     }
 
     private static DateTimeOffset? Window(BreakReplySettings s, DateTimeOffset now)

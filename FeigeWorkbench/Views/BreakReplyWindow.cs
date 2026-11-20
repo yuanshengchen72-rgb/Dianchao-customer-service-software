@@ -1,53 +1,59 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using FeigeCore.BreakReply;
 
 namespace FeigeWorkbench.Views;
 
-/// <summary>「休息时间自动回复」设置窗口。</summary>
+/// <summary>「自动回复」设置窗口：开关、时间段（下拉选择）、回复内容。</summary>
 internal sealed class BreakReplyWindow : Window
 {
-    private readonly CheckBox enabled = new() { Content = "开启休息时间自动回复", FontWeight = FontWeights.SemiBold };
-    private readonly TextBox periods = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 60, Padding = new Thickness(6, 4, 6, 4) };
+    private static readonly string[] Hours = Enumerable.Range(0, 24).Select(h => h.ToString("00")).ToArray();
+    private static readonly string[] Minutes = Enumerable.Range(0, 12).Select(m => (m * 5).ToString("00")).ToArray();
+
+    private readonly CheckBox enabled = new() { Content = "开启自动回复", FontWeight = FontWeights.SemiBold };
+    private readonly StackPanel rows = new();
     private readonly TextBox text = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90, Padding = new Thickness(6, 4, 6, 4) };
-    private readonly CheckBox robot = new() { Content = "休息开始时关闭平台智能客服，结束后按原来的场景恢复" };
     public BreakReplySettings? Result { get; private set; }
 
     public BreakReplyWindow(BreakReplySettings s, IReadOnlyList<string> phrases)
     {
-        Title = "休息时间自动回复";
+        Title = "自动回复";
         Width = 520;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ResizeMode = ResizeMode.NoResize;
-        FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI");
+        FontFamily = new FontFamily("Microsoft YaHei UI");
 
         enabled.IsChecked = s.Enabled;
-        periods.Text = s.Periods;
         text.Text = s.Text;
-        robot.IsChecked = s.ToggleRobot;
+        var (periods, _) = BreakSchedule.Parse(s.Periods);
+        foreach (var p in periods) AddRow(p);
+        if (periods.Count == 0) AddRow(new BreakPeriod(new TimeOnly(12, 0), new TimeOnly(14, 0)));
 
         var root = new StackPanel { Margin = new Thickness(16) };
         root.Children.Add(enabled);
-        root.Children.Add(Label("休息时间段（每行一段，例如 12:00-14:00）："));
-        root.Children.Add(periods);
-        root.Children.Add(Label("自动回复内容（每位买家每次休息只回一次）："));
+        root.Children.Add(Label("自动回复时间段（可以设置多段）："));
+        root.Children.Add(rows);
+        var add = new Button { Content = "＋ 添加时间段", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 4, 0, 0) };
+        add.Click += (_, _) => AddRow(new BreakPeriod(new TimeOnly(12, 0), new TimeOnly(14, 0)));
+        root.Children.Add(add);
+        root.Children.Add(Label("回复内容（时间段内买家每发一条消息就回复一次）："));
         if (phrases.Count > 0)
         {
             var pick = new ComboBox { ItemsSource = phrases, Margin = new Thickness(0, 0, 0, 6), ToolTip = "从快捷短语选一条填入" };
             pick.SelectionChanged += (_, _) => { if (pick.SelectedItem is string p) text.Text = p; };
-            root.Children.Add(new TextBlock { Text = "从快捷短语选择：", Foreground = System.Windows.Media.Brushes.Gray, Margin = new Thickness(0, 0, 0, 2) });
+            root.Children.Add(new TextBlock { Text = "从快捷短语选择：", Foreground = Brushes.Gray, Margin = new Thickness(0, 0, 0, 2) });
             root.Children.Add(pick);
         }
         root.Children.Add(text);
-        root.Children.Add(new Border { Height = 10 });
-        root.Children.Add(robot);
         root.Children.Add(new TextBlock
         {
-            Text = "说明：休息期间请保持客服状态为「在线」（小休或离线时平台不会分配新会话，软件收不到消息）。"
-                 + "自动回复由软件在该店飞鸽页面里代发，工作台需要一直开着；自动回复后买家仍留在等待列表，客服回来后照常处理。",
+            Text = "说明：时间段内请保持客服状态为「在线」（小休或离线时平台不会分配新会话，软件收不到消息），工作台需要一直开着。"
+                 + "官方智能客服是另外的开关（设置页或「批量操作」里），两个都开着时买家会同时收到智能客服回复和这条话术。"
+                 + "自动回复后买家仍留在等待列表，客服回来后照常处理。",
             TextWrapping = TextWrapping.Wrap,
-            Foreground = System.Windows.Media.Brushes.Gray,
+            Foreground = Brushes.Gray,
             Margin = new Thickness(0, 10, 0, 0),
         });
 
@@ -63,18 +69,47 @@ internal sealed class BreakReplyWindow : Window
 
     private static TextBlock Label(string t) => new() { Text = t, Margin = new Thickness(0, 12, 0, 4) };
 
+    private static ComboBox Box(string[] items, string value) =>
+        new() { ItemsSource = items, SelectedItem = items.Contains(value) ? value : items[0], Width = 56 };
+
+    private void AddRow(BreakPeriod p)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        row.Children.Add(Box(Hours, p.Start.Hour.ToString("00")));
+        row.Children.Add(new TextBlock { Text = " : ", VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(Box(Minutes, p.Start.Minute.ToString("00")));
+        row.Children.Add(new TextBlock { Text = "  至  ", VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(Box(Hours, p.End.Hour.ToString("00")));
+        row.Children.Add(new TextBlock { Text = " : ", VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(Box(Minutes, p.End.Minute.ToString("00")));
+        var remove = new Button { Content = "删除", Margin = new Thickness(12, 0, 0, 0), Padding = new Thickness(8, 0, 8, 0) };
+        remove.Click += (_, _) => rows.Children.Remove(row);
+        row.Children.Add(remove);
+        rows.Children.Add(row);
+    }
+
+    private List<BreakPeriod> ReadRows() =>
+        rows.Children.OfType<StackPanel>().Select(r =>
+        {
+            var b = r.Children.OfType<ComboBox>().Select(c => int.Parse((string)c.SelectedItem)).ToArray();
+            return new BreakPeriod(new TimeOnly(b[0], b[1]), new TimeOnly(b[2], b[3]));
+        }).ToList();
+
     private void Save()
     {
-        var (list, error) = BreakSchedule.Parse(periods.Text);
-        if (error != null) { MessageBox.Show(this, error, Title, MessageBoxButton.OK, MessageBoxImage.Warning); return; }
-        if (enabled.IsChecked == true && list.Count == 0) { MessageBox.Show(this, "请填写至少一个休息时间段", Title); return; }
-        if (enabled.IsChecked == true && text.Text.Trim() == "") { MessageBox.Show(this, "请填写自动回复内容", Title); return; }
+        var periods = ReadRows();
+        if (periods.FirstOrDefault(p => p.Start == p.End) is { } same)
+        {
+            MessageBox.Show(this, $"时间段 {same.Start:HH\\:mm} 的开始和结束时间相同", Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (enabled.IsChecked == true && periods.Count == 0) { MessageBox.Show(this, "请添加至少一个时间段", Title); return; }
+        if (enabled.IsChecked == true && text.Text.Trim() == "") { MessageBox.Show(this, "请填写回复内容", Title); return; }
         Result = new BreakReplySettings
         {
             Enabled = enabled.IsChecked == true,
-            Periods = periods.Text.Trim(),
+            Periods = BreakSchedule.Format(periods),
             Text = text.Text.Trim(),
-            ToggleRobot = robot.IsChecked == true,
         };
         DialogResult = true;
     }
