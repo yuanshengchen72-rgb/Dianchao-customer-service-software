@@ -300,11 +300,12 @@ public partial class MainWindow : Window
         }
         if (!rows.SequenceEqual(ordered))
         {
-            var selected = ShopList.SelectedItem;
+            // 重排时保留多选（Ctrl/Shift 选中的店铺）
+            var selected = ShopList.SelectedItems.Cast<ShopRowViewModel>().ToList();
             refreshing = true;
             rows.Clear();
             foreach (var vm in ordered) rows.Add(vm);
-            if (selected != null && rows.Contains(selected)) ShopList.SelectedItem = selected;
+            foreach (var vm in selected.Where(rows.Contains)) ShopList.SelectedItems.Add(vm);
             refreshing = false;
         }
 
@@ -370,8 +371,17 @@ public partial class MainWindow : Window
 
     private async void ShopList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (refreshing || ShopList.SelectedItem is not ShopRowViewModel vm) return;
+        // 多选（Ctrl/Shift）时只用于批量操作，不切换页面
+        if (refreshing || ShopList.SelectedItems.Count != 1 || ShopList.SelectedItem is not ShopRowViewModel vm) return;
         await OpenShopAsync(vm.ShopId, vm.Name);
+    }
+
+    /// <summary>右键菜单作用的店铺：右键的行在多选范围内时作用于全部所选，否则只作用于这一行。</summary>
+    private List<ShopRowViewModel> MenuTargets()
+    {
+        if (menuRow == null) return [];
+        var selected = ShopList.SelectedItems.Cast<ShopRowViewModel>().ToList();
+        return selected.Count > 1 && selected.Contains(menuRow) ? selected : [menuRow];
     }
 
     /// <summary>显示该店官方页面，并自动点开等待最久的买家。</summary>
@@ -428,6 +438,8 @@ public partial class MainWindow : Window
         while (hit != null && hit is not ListBoxItem) hit = VisualTreeHelper.GetParent(hit);
         menuRow = (hit as ListBoxItem)?.DataContext as ShopRowViewModel;
         if (menuRow == null) { e.Handled = true; return; }
+        var count = MenuTargets().Count;
+        LogoutMenu.Header = count > 1 ? $"退出所选 {count} 家店铺…" : "退出该店铺…";
 
         GroupMenu.Items.Clear();
         var none = new MenuItem { Header = "未分组", IsChecked = menuRow.GroupId == null };
@@ -468,13 +480,14 @@ public partial class MainWindow : Window
 
     private void MarkHandled_Click(object sender, RoutedEventArgs e)
     {
-        if (menuRow == null) return;
+        var targets = MenuTargets();
+        if (targets.Count == 0) return;
         lock (inbox)
         {
-            inbox.MarkHandled(menuRow.ShopId);
+            foreach (var t in targets) inbox.MarkHandled(t.ShopId);
             foreach (var row in inbox.Dirty()) convRepo!.Upsert(row);
         }
-        Log($"手动标记已处理：{menuRow.Name}");
+        Log($"手动标记已处理：{string.Join("、", targets.Select(t => t.Name))}");
         Refresh();
     }
 
@@ -516,22 +529,44 @@ public partial class MainWindow : Window
 
     private async void RowStatus_Click(object sender, RoutedEventArgs e)
     {
-        if (menuRow == null || sender is not MenuItem { Tag: string tag }) return;
-        await ApplyStatusAsync([menuRow.ShopId], Enum.Parse<AgentStatus>(tag), confirm: false);
+        var targets = MenuTargets();
+        if (targets.Count == 0 || sender is not MenuItem { Tag: string tag }) return;
+        await ApplyStatusAsync(targets.Select(t => t.ShopId).ToList(), Enum.Parse<AgentStatus>(tag), confirm: targets.Count > 1);
     }
 
+    /// <summary>「批量操作」：对当前列表（可先搜索或选分组筛选）或所选店铺批量改状态、退出。</summary>
     private void StatusButton_Click(object sender, RoutedEventArgs e)
     {
-        var ids = rows.Select(r => r.ShopId).ToList();
+        var selected = ShopList.SelectedItems.Cast<ShopRowViewModel>().ToList();
+        var scopes = new List<(string Label, List<ShopRowViewModel> Rows)>();
+        if (selected.Count > 1) scopes.Add(($"所选 {selected.Count} 家", selected));
+        scopes.Add(($"当前列表 {rows.Count} 家", rows.ToList()));
         var menu = new ContextMenu { PlacementTarget = (UIElement)sender };
-        foreach (var s in new[] { AgentStatus.Online, AgentStatus.Rest, AgentStatus.Offline })
+        foreach (var (label, targets) in scopes)
         {
-            var item = new MenuItem { Header = $"当前列表 {ids.Count} 家全部设为「{AgentStatusText.Of(s)}」", IsEnabled = ids.Count > 0 };
-            var status = s;
-            item.Click += async (_, _) => await ApplyStatusAsync(ids, status, confirm: true);
-            menu.Items.Add(item);
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+            var ids = targets.Select(r => r.ShopId).ToList();
+            foreach (var s in new[] { AgentStatus.Online, AgentStatus.Rest, AgentStatus.Offline })
+            {
+                var item = new MenuItem { Header = $"{label}全部设为「{AgentStatusText.Of(s)}」", IsEnabled = ids.Count > 0 };
+                var status = s;
+                item.Click += async (_, _) => await ApplyStatusAsync(ids, status, confirm: true);
+                menu.Items.Add(item);
+            }
+            var logout = new MenuItem { Header = $"退出{label}店铺…", IsEnabled = ids.Count > 0 };
+            logout.Click += async (_, _) => await ConfirmAndRemoveAsync(targets);
+            menu.Items.Add(logout);
         }
         menu.IsOpen = true;
+    }
+
+    private async Task ConfirmAndRemoveAsync(IReadOnlyList<ShopRowViewModel> targets)
+    {
+        if (targets.Count == 0) return;
+        var title = targets.Count == 1 ? $"店铺「{targets[0].Name}」" : $"{targets.Count} 家店铺（{string.Join("、", targets.Take(3).Select(t => t.Name))}{(targets.Count > 3 ? " 等" : "")}）";
+        if (MessageBox.Show(this, $"退出{title}？\n会先把这些店的客服设为离线，再断开连接，并删除本机保存的登录和消息记录。\n以后需要时可用「登录子账号」重新添加。",
+                "退出店铺", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        await RemoveShopsAsync(targets.Select(t => t.ShopId).ToList(), removeAccount: null);
     }
 
     /// <summary>批量修改客服接待状态（同时最多 8 家），完成后汇报成功和失败数。</summary>
@@ -655,10 +690,7 @@ public partial class MainWindow : Window
 
     private async void LogoutShop_Click(object sender, RoutedEventArgs e)
     {
-        if (menuRow == null) return;
-        if (MessageBox.Show(this, $"退出店铺「{menuRow.Name}」？\n会先把本店客服设为离线，再断开连接，并删除本机保存的该店登录和消息记录。\n以后需要时可用「登录子账号」重新添加。",
-                "退出店铺", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-        await RemoveShopsAsync([menuRow.ShopId], removeAccount: null);
+        await ConfirmAndRemoveAsync(MenuTargets());
     }
 
     private async Task LogoutAccountAsync(string accountKey, string name, int count)

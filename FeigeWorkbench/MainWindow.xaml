@@ -51,8 +51,8 @@
           <TextBlock x:Name="ListTitle" Text="有消息的店铺" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
           <TextBlock x:Name="OnlineState" Margin="0,3,0,0" Foreground="{StaticResource Muted}" FontSize="12" Text="正在启动…"/>
           <DockPanel Margin="0,8,0,0">
-            <Button x:Name="StatusButton" DockPanel.Dock="Right" Content="客服状态 ▾" Margin="6,0,0,0" Click="StatusButton_Click"
-                ToolTip="把当前列表里的店铺批量设为 在线 / 小休 / 离线"/>
+            <Button x:Name="StatusButton" DockPanel.Dock="Right" Content="批量操作 ▾" Margin="6,0,0,0" Click="StatusButton_Click"
+                ToolTip="对所选（Ctrl/Shift 多选）或当前列表的店铺：批量设为 在线 / 小休 / 离线，或批量退出"/>
             <TextBox x:Name="SearchBox" Padding="6,4" TextChanged="Search_Changed" ToolTip="按店铺名或备注搜索"/>
           </DockPanel>
           <DockPanel x:Name="GroupBar" Margin="0,6,0,0" Visibility="Collapsed">
@@ -66,7 +66,7 @@
       </Border>
       <Grid>
         <TextBlock x:Name="EmptyHint" Margin="20" TextWrapping="Wrap" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
-        <ListBox x:Name="ShopList" BorderThickness="0" HorizontalContentAlignment="Stretch" Background="Transparent"
+        <ListBox x:Name="ShopList" SelectionMode="Extended" BorderThickness="0" HorizontalContentAlignment="Stretch" Background="Transparent"
             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="ShopList_SelectionChanged"
             ContextMenuOpening="ShopList_ContextMenuOpening">
@@ -82,7 +82,7 @@
               <MenuItem Header="备注…" Click="EditNote_Click"/>
               <Separator/>
               <MenuItem Header="重新登录" Click="Relogin_Click"/>
-              <MenuItem Header="退出该店铺…" Click="LogoutShop_Click"/>
+              <MenuItem x:Name="LogoutMenu" Header="退出该店铺…" Click="LogoutShop_Click"/>
               <MenuItem x:Name="BackOfficeMenu" Header="打开商家后台"/>
             </ContextMenu>
           </ListBox.ContextMenu>
