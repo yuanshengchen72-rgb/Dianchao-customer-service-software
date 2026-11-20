@@ -907,7 +907,15 @@ public partial class MainWindow : Window
             Path.Combine(DataRoot, "updates"), Log);
         while (!stop.IsCancellationRequested)
         {
-            pendingRelease = await updater.CheckAsync(stop.Token);
+            pendingRelease = null;
+            // 先查发布中心（按软件账号和产品返回，管理员在「在线更新」上传）；查不到或出错再查 COS 的 version.json
+            if (licenseSession != null)
+            {
+                if (licenseSession.AccessExpiresAt <= DateTimeOffset.Now.AddMinutes(1)) await EnsureLicenseAsync(interactive: false);
+                if (licenseSession != null)
+                    pendingRelease = await updater.CheckReleaseCenterAsync(new Uri(LicenseCenter), licenseSession.AccessToken, LicenseProduct, stop.Token);
+            }
+            pendingRelease ??= await updater.CheckAsync(stop.Token);
             if (pendingRelease != null)
             {
                 UpdateText.Text = $"有新版本 {pendingRelease.Version}：{pendingRelease.ReleaseNotes}";

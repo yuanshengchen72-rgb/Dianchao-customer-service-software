@@ -117,4 +117,54 @@ public sealed class UpdateServiceTests : IDisposable
         await Assert.ThrowsAsync<HttpRequestException>(() => svc.DownloadAsync(r!, null, CancellationToken.None));
         Assert.Empty(Directory.GetFiles(dir));
     }
+
+    private static string CenterJson(string version, string url) =>
+        "{\"success\":true,\"code\":\"UPDATE_AVAILABLE\",\"msg\":\"\",\"data\":{\"available\":true,\"release\":{" +
+        $"\"channel\":\"stable\",\"platform\":\"win-x64\",\"version\":\"{version}\",\"fileName\":\"飞鸽多店工作台-安装-{version}.exe\"," +
+        $"\"sha256\":\"{PayloadSha}\",\"length\":{Payload.Length},\"releaseNotes\":\"中心发布\",\"required\":false," +
+        $"\"publishedAt\":\"2026-11-20T10:00:00+08:00\",\"downloadUrl\":\"{url}\",\"downloadExpiresAt\":\"2026-11-20T11:00:00+08:00\"}}}}}}";
+
+    private (UpdateService Svc, List<string?> Auth) CenterSvc(HttpStatusCode code, string json)
+    {
+        var auth = new List<string?>();
+        var svc = new UpdateService(new HttpClient(new Stub(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/product-updates/latest")
+            {
+                auth.Add(req.Headers.Authorization?.ToString());
+                return new HttpResponseMessage(code) { Content = new StringContent(json) };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) };
+        })), Manifest, ["updates.example.com", ".cos.ap-guangzhou.myqcloud.com"], "1.0.2", dir, logs.Add);
+        return (svc, auth);
+    }
+
+    [Fact]
+    public async Task ReleaseCenterUpdateIsReadWithBearerAndSignedCosUrl()
+    {
+        var url = "https://bkt-123.cos.ap-guangzhou.myqcloud.com/published/t/feige/setup-1.0.3.exe?q-sign-algorithm=sha1&q-signature=abc";
+        var (svc, auth) = CenterSvc(HttpStatusCode.OK, CenterJson("1.0.3", url));
+        var r = await svc.CheckReleaseCenterAsync(new Uri("https://center.example.com"), "AT", "feige-workbench", CancellationToken.None);
+        Assert.Equal("1.0.3", r!.Version);
+        Assert.Equal(url, r.DownloadUrl);
+        Assert.Equal("Bearer AT", Assert.Single(auth));
+        var path = await svc.DownloadAsync(r, null, CancellationToken.None);
+        Assert.Equal(Payload, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task ReleaseCenterNoUpdateOrUnauthorizedReturnsNull()
+    {
+        var (none, _) = CenterSvc(HttpStatusCode.OK, "{\"success\":true,\"code\":\"NO_UPDATE\",\"msg\":\"\",\"data\":{\"available\":false}}");
+        Assert.Null(await none.CheckReleaseCenterAsync(new Uri("https://center.example.com"), "AT", "feige-workbench", CancellationToken.None));
+        var (unauth, _) = CenterSvc(HttpStatusCode.Unauthorized, "{\"success\":false,\"code\":\"UNAUTHORIZED\",\"msg\":\"x\",\"data\":{}}");
+        Assert.Null(await unauth.CheckReleaseCenterAsync(new Uri("https://center.example.com"), "AT", "feige-workbench", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task HostSuffixDoesNotMatchLookalikeDomain()
+    {
+        var (svc, _) = CenterSvc(HttpStatusCode.OK, CenterJson("1.0.3", "https://evil-cos.ap-guangzhou.myqcloud.com.attacker.net/a.exe"));
+        Assert.Null(await svc.CheckReleaseCenterAsync(new Uri("https://center.example.com"), "AT", "feige-workbench", CancellationToken.None));
+    }
 }

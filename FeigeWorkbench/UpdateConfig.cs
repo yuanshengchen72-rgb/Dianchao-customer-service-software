@@ -7,5 +7,6 @@ namespace FeigeWorkbench;
 internal static class UpdateConfig
 {
     public const string ManifestUrl = "https://img.dianchao1688.com/cloud-library/feige-workbench/version.json";
-    public static readonly string[] AllowedHosts = ["img.dianchao1688.com"];
+    // 发布中心「在线更新」返回限时签名的 COS 下载地址（存储桶域名），以“.”开头按后缀匹配
+    public static readonly string[] AllowedHosts = ["img.dianchao1688.com", ".cos.ap-guangzhou.myqcloud.com"];
 }
