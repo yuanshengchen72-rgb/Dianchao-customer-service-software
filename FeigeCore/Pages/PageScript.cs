@@ -51,6 +51,29 @@ public static class PageScript
         })
         """;
 
+    /// <summary>
+    /// 自动回复：在当前会话输入框填入文字并点「发送」，输入框清空才算发出。
+    /// 输入框里已有内容（客服的草稿）时不动，返回失败。
+    /// </summary>
+    public const string FillAndSend = """
+        (async (text) => {
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const visible = el => !!el && el.getClientRects().length > 0;
+          const box = [...document.querySelectorAll('textarea')]
+            .find(t => visible(t) && (t.getAttribute('placeholder') || '').startsWith('发送给 '));
+          if (!box) return JSON.stringify({ ok: false, msg: '没找到输入框' });
+          if (box.value.trim() !== '') return JSON.stringify({ ok: false, msg: '输入框里已有内容，没有自动发送' });
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, text);
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+          await sleep(300);
+          const btn = [...document.querySelectorAll('[data-qa-id="qa-send-message-button"]')].find(visible);
+          if (!btn) return JSON.stringify({ ok: false, msg: '没找到发送按钮' });
+          btn.click();
+          for (let i = 0; i < 25; i++) { await sleep(200); if (box.value.trim() === '') return JSON.stringify({ ok: true, msg: '' }); }
+          return JSON.stringify({ ok: false, msg: '点了发送但输入框没有清空，可能没发出去' });
+        })
+        """;
+
     /// <summary>生成“(脚本)(参数…)”调用串；参数一律按 JSON 字面量传入，避免引号、换行等破坏脚本。</summary>
     public static string BuildCall(string script, params string[] args) =>
         $"({script})({string.Join(", ", args.Select(a => JsonSerializer.Serialize(a)))})";

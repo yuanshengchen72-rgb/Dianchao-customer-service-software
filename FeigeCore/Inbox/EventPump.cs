@@ -23,6 +23,9 @@ public sealed class EventPump(ChannelReader<FeigeEvent> reader, InboxService inb
     /// <summary>受影响的店铺、本批新收到的买家消息。在后台线程触发。</summary>
     public event Action<IReadOnlyCollection<string>, IReadOnlyList<ChatMessageEvent>>? Changed;
 
+    /// <summary>入库前改写消息的判别结果（如把本软件自动回复的消息改为 Automatic）。在后台线程调用。</summary>
+    public Func<ChatMessageEvent, ChatMessageEvent>? Classify { get; set; }
+
     /// <summary>每 10 分钟淘汰一次 24 小时无活动的会话。</summary>
     private DateTimeOffset lastPrune = DateTimeOffset.Now;
 
@@ -54,11 +57,13 @@ public sealed class EventPump(ChannelReader<FeigeEvent> reader, InboxService inb
         var db = convs;
         lock (inbox)
         {
-            foreach (var e in batch)
+            foreach (var raw in batch)
             {
+                var e = raw;
                 try
                 {
                     Validate(e);
+                    if (e is ChatMessageEvent cm && Classify is { } classify) e = classify(cm);
                     var shops = inbox.Apply(e);
                     if (e is ChatMessageEvent m && m.Sender is SenderKind.Buyer or SenderKind.HumanAgent or SenderKind.Automatic)
                     {

@@ -11,6 +11,9 @@ public interface IShopConnection
     AgentStatus? Status { get; }
     Task RunAsync(CancellationToken ct);
     Task<StatusResult> SetStatusAsync(AgentStatus status, CancellationToken ct);
+
+    /// <summary>用带本店 Cookie 和飞鸽页面请求头的 HttpClient 调用后台接口。</summary>
+    Task<T> WithHttpAsync<T>(Func<HttpClient, Task<T>> action) => throw new NotSupportedException();
 }
 
 public static class GapPolicy
@@ -23,7 +26,7 @@ public static class GapPolicy
 }
 
 /// <summary>每店一条长连接的生命周期管理：启动（错开）、重启、停止。连接异常只影响该店。</summary>
-public sealed class SessionManager(Func<ShopRecord, IShopConnection> factory, Action<string> log) : IAsyncDisposable
+public sealed class SessionManager(Func<ShopRecord, IShopConnection> factory, Action<string> log) : IAsyncDisposable, FeigeCore.Robot.IRobotApi
 {
     private sealed record Running(IShopConnection Connection, CancellationTokenSource Cts, Task Task);
 
@@ -54,6 +57,20 @@ public sealed class SessionManager(Func<ShopRecord, IShopConnection> factory, Ac
         running.TryGetValue(shopId, out var r)
             ? r.Connection.SetStatusAsync(status, ct)
             : Task.FromResult(new StatusResult(false, "该店铺没有连接"));
+
+    // ───── 智能客服开关（IRobotApi）；该店未连接时读取返回 null、修改返回失败 ─────
+
+    public Task<bool?> IsOpenAsync(string shopId, CancellationToken ct) =>
+        running.TryGetValue(shopId, out var r) ? r.Connection.WithHttpAsync(h => FeigeCore.Robot.RobotClient.IsOpenAsync(h, ct)) : Task.FromResult<bool?>(null);
+
+    public Task<string[]?> OpenScenesAsync(string shopId, CancellationToken ct) =>
+        running.TryGetValue(shopId, out var r) ? r.Connection.WithHttpAsync(h => FeigeCore.Robot.RobotClient.OpenScenesAsync(h, ct)) : Task.FromResult<string[]?>(null);
+
+    public Task<StatusResult> CloseAsync(string shopId, CancellationToken ct) =>
+        running.TryGetValue(shopId, out var r) ? r.Connection.WithHttpAsync(h => FeigeCore.Robot.RobotClient.CloseAsync(h, ct)) : Task.FromResult(new StatusResult(false, "该店铺没有连接"));
+
+    public Task<StatusResult> OpenAsync(string shopId, string[] scenes, CancellationToken ct) =>
+        running.TryGetValue(shopId, out var r) ? r.Connection.WithHttpAsync(h => FeigeCore.Robot.RobotClient.OpenAsync(h, scenes, ct)) : Task.FromResult(new StatusResult(false, "该店铺没有连接"));
 
     public void Start(ShopRecord shop) => Start(shop, TimeSpan.Zero);
 

@@ -194,6 +194,10 @@ public sealed class InboxService
     public string? OldestWaitingNick(string shopId) =>
         waitingByShop.TryGetValue(shopId, out var set) ? set.MinBy(c => c.Pending.Min())?.Nick : null;
 
+    /// <summary>会话里记下的买家昵称（商品卡片等消息不带昵称时用）；没有记录返回 null。</summary>
+    public string? NickOf(string shopId, string convId) =>
+        convs.TryGetValue((shopId, convId), out var c) && c.Nick != "" ? c.Nick : null;
+
     /// <summary>
     /// 淘汰超过 <paramref name="idle"/> 没有活动、且不在等待的会话（含其去重记录），防止长时间运行后内存和读取耗时增长。
     /// 尚未落库的会话保留到下次。返回淘汰数量。

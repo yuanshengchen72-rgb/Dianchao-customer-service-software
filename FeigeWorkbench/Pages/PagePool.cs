@@ -107,6 +107,20 @@ internal sealed class PagePool
         return await page.Ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
     }
 
+    /// <summary>自动回复用：确保该店页面已打开（没开就在后台隐藏打开），不切换正在看的页面，也不挤掉它。</summary>
+    public async Task<CoreWebView2> EnsureAsync(string shopId, string name)
+    {
+        var evicted = policy.Touch(shopId, preload: false).ToList();
+        if (current != null && current != shopId) evicted.AddRange(policy.Touch(current, preload: false));
+        foreach (var s in evicted.Distinct().Where(s => s != shopId && s != current)) Close(s);
+        if (!pages.TryGetValue(shopId, out var page))
+        {
+            page = Open(shopId, name);
+            page.View.Visibility = Visibility.Hidden;
+        }
+        return await page.Ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
+    }
+
     /// <summary>后台预载：只占空闲名额，不挤掉已开页面，不切换当前页面。</summary>
     public void Preload(string shopId, string name)
     {

@@ -188,6 +188,7 @@
             </StackPanel>
             <CheckBox x:Name="SoundOn" Content="新消息提示音" Margin="0,10,0,0" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
             <CheckBox x:Name="AutoOnline" Content="启动后自动把客服设为在线" Margin="0,8,0,0" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+            <Button Content="休息时间自动回复…" HorizontalAlignment="Left" Margin="0,10,0,0" Padding="12,4" Click="BreakReply_Click"/>
             <TextBlock Text="关于" FontSize="15" FontWeight="SemiBold" Margin="0,24,0,6"/>
             <TextBlock x:Name="AboutText" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
             <Button Content="打开日志所在文件夹" HorizontalAlignment="Left" Margin="0,8,0,0" Click="OpenLogFolder_Click"/>

@@ -194,4 +194,13 @@ public class InboxServiceTests
         inbox.Apply(Msg("s1", "c1", SenderKind.HumanAgent, 60, "好的"));
         Assert.Empty(inbox.Waiting());
     }
+
+    [Fact]
+    public void NickOfReturnsKnownNickname()
+    {
+        var inbox = new InboxService([]);
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0, nick: "新钱男装"));
+        Assert.Equal("新钱男装", inbox.NickOf("s1", "c1"));
+        Assert.Null(inbox.NickOf("s1", "c2"));
+    }
 }

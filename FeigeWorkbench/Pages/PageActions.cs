@@ -13,6 +13,9 @@ internal static class PageActions
     public static Task<PageResult> InsertTextAsync(CoreWebView2 core, string text) =>
         RunAsync(core, PageScript.BuildCall(PageScript.InsertText, text));
 
+    public static Task<PageResult> FillAndSendAsync(CoreWebView2 core, string text) =>
+        RunAsync(core, PageScript.BuildCall(PageScript.FillAndSend, text));
+
     private static async Task<PageResult> RunAsync(CoreWebView2 core, string call)
     {
         // ExecuteScriptAsync 不等待 Promise，改用 DevTools 的 Runtime.evaluate(awaitPromise)

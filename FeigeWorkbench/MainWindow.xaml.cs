@@ -15,6 +15,7 @@ using FeigeCore.Licensing;
 using FeigeCore.Phrases;
 using FeigeCore.Store;
 using FeigeCore.Updates;
+using FeigeWorkbench.BreakReply;
 using FeigeWorkbench.Pages;
 using FeigeWorkbench.Shortcuts;
 using FeigeWorkbench.ViewModels;
@@ -52,6 +53,8 @@ public partial class MainWindow : Window
     private Channel<FeigeEvent>? channel;
     private SessionManager? sessions;
     private PagePool? pages;
+    private BreakReplyRunner? breakReply;
+    private string baseTitle = "";
     private AccountRelogin? relogin;
     private CommonConfig? common;
     private UpdateService? updater;
@@ -147,11 +150,17 @@ public partial class MainWindow : Window
         pages = new PagePool(PageHost, WarmHost, id => vault.LoadShop(id), Path.Combine(DataRoot, "Workbench"), maxPages, Log);
         pages.PageStatus += (shopId, text) => { if (shopId == openingShop || shopId == pages.Current) PageState.Text = text; };
         _ = pages.WarmUpAsync();
+        breakReply = new BreakReplyRunner(settings, () => sessions, pages, inbox,
+            id => shopRows.FirstOrDefault(s => s.ShopId == id)?.ShopName ?? id, Log, stop.Token);
+        pump.Classify = breakReply.Classify;
+        baseTitle = Title;
+        breakReply.Status += s => Title = s == "" ? baseTitle : $"{baseTitle} · {s}";
 
         LoadSettingsView(maxPages);
         LoadBackOffice();
         ReloadShops();
         StartSessions();
+        breakReply.Start();
         ReloadPhrases();
         loading = false;
         tick.Start();
@@ -263,6 +272,7 @@ public partial class MainWindow : Window
 
     private void OnInboxChanged(IReadOnlyList<ChatMessageEvent> buyers)
     {
+        breakReply?.OnBuyers(buyers);
         if (buyers.Count > 0)
         {
             if (settings?.Get("sound", true) == true) System.Media.SystemSounds.Asterisk.Play();
@@ -658,6 +668,13 @@ public partial class MainWindow : Window
         if (loading || settings == null) return;
         settings.Set("sound", SoundOn.IsChecked == true);
         settings.Set("autoOnline", AutoOnline.IsChecked == true);
+    }
+
+    private void BreakReply_Click(object sender, RoutedEventArgs e)
+    {
+        if (breakReply == null || phrases == null) return;
+        var w = new BreakReplyWindow(breakReply.Settings, phrases.Search("", null).Select(p => p.Text).ToList()) { Owner = this };
+        if (w.ShowDialog() == true && w.Result != null) breakReply.Save(w.Result);
     }
 
     private void RefreshAccounts()

@@ -93,4 +93,19 @@ public sealed class EventPumpTests : IDisposable
         lock (inbox) Assert.Contains(inbox.Waiting(), s => s.ShopId == "s2");
         Assert.Contains(logs, l => l.Contains("事件处理失败"));
     }
+
+    [Fact]
+    public async Task ClassifyKeepsBuyerWaitingAfterAutoReply()
+    {
+        var ch = EventChannel.Create();
+        var (pump, inbox, _) = Create(ch, TimeSpan.FromMilliseconds(50));
+        pump.Classify = m => m.Preview == "自动话术" ? m with { Sender = SenderKind.Automatic } : m;
+        using var cts = new CancellationTokenSource();
+        var run = pump.RunAsync(cts.Token);
+        await ch.Writer.WriteAsync(Buyer(1, 0));
+        await ch.Writer.WriteAsync(new ChatMessageEvent("s1", "c1-0", "r1", SenderKind.HumanAgent, "", "自动话术", 1000, T0.AddSeconds(1), "tk"));
+        ch.Writer.Complete();
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+        lock (inbox) Assert.Equal(1, inbox.Get("s1")!.WaitingBuyers);
+    }
 }

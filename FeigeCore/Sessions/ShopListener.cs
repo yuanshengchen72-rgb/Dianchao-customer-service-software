@@ -117,6 +117,12 @@ public sealed class ShopListener(string shopId, CookieContainer initialCookies, 
         return r;
     }
 
+    public async Task<T> WithHttpAsync<T>(Func<HttpClient, Task<T>> action)
+    {
+        using var http = CreateHttp();
+        return await action(http);
+    }
+
     private void MarkDown(ShopConnState state)
     {
         if (Connected || State != state)
