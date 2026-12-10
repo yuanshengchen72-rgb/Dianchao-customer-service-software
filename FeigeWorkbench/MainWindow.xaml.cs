@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Reflection;
@@ -10,9 +11,11 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using FeigeCore.AiReply;
 using FeigeCore.Inbox;
 using FeigeCore.Licensing;
 using FeigeCore.Phrases;
+using FeigeCore.Security;
 using FeigeCore.Store;
 using FeigeCore.Updates;
 using FeigeWorkbench.BreakReply;
@@ -32,7 +35,7 @@ public partial class MainWindow : Window
 {
     public static readonly string DataRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DouDianFeigePilot");
-    private static readonly int[] PageChoices = [4, 8, 12, 16, 20, 30];
+    private static readonly int[] PageChoices = [4, 6, 8, 12, 16];
 
     private readonly string logPath = Path.Combine(DataRoot, "workbench.log");
     private readonly object logLock = new();
@@ -41,6 +44,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, ShopRowViewModel> rowById = [];
     private readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly CancellationTokenSource stop = new();
+    private readonly CancellationTokenSource pumpStop = new();
     private readonly string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
 
     private WorkbenchDb? db;
@@ -50,7 +54,12 @@ public partial class MainWindow : Window
     private SettingsRepository? settings;
     private PhraseService? phrases;
     private InboxService inbox = new([]);
+    private readonly RecentChatHistory recentChats = new(20);
+    private readonly OfflineAlertTracker offlineAlerts = new();
+    private OfflineAlertSnapshot? lastOfflineSnapshot;
+    private int lastAlertedOfflineCount;
     private Channel<FeigeEvent>? channel;
+    private Task? pumpTask;
     private SessionManager? sessions;
     private PagePool? pages;
     private BreakReplyRunner? breakReply;
@@ -60,13 +69,23 @@ public partial class MainWindow : Window
     private UpdateService? updater;
     private ReleaseInfo? pendingRelease;
     private List<ShopRow> shopRows = [];
+    private List<AccountRecord> vaultAccounts = [];
+    private Dictionary<string, ShopRecord> vaultShops = [];
+    private List<string> notOnlineShopIds = [];
+    private string? selectedBeforeMouseDown;
     private NavView view = NavView.Waiting;
     private bool refreshing;
     private bool loading = true;
     private bool loggingIn;
+    private bool syncingRestToggle;
+    private long lastMemSampleTick = -30_000;
+    private int samplingMem;
+    private string cachedMemTip = "正在统计内存…";
     private string? openingShop;
-    private const string LicenseCenter = "https://cloud.dianchao1688.com";
-    private const string LicenseProduct = "feige-workbench";
+    private readonly ConcurrentDictionary<string, string> authoritativeDoudianNames = new(StringComparer.Ordinal);
+    private int syncingShopNames;
+    private static string LicenseCenter => SecretVault.Get("license_center_url");
+    private static string LicenseProduct => SecretVault.Get("license_product");
     private LicenseClient? license;
     private readonly LicenseStore licenseStore = new(DataRoot);
     private LicenseSession? licenseSession;
@@ -78,7 +97,12 @@ public partial class MainWindow : Window
         ShopList.ItemsSource = rows;
         Loaded += async (_, _) => await StartAsync();
         Closing += (_, _) => Shutdown();
-        tick.Tick += (_, _) => { Refresh(); UpdateStatus(); };
+        tick.Tick += (_, _) =>
+        {
+            if (!RuntimeGuard.IsCleanRuntime()) { Application.Current.Shutdown(); return; }
+            Refresh();
+            UpdateStatus();
+        };
     }
 
     // ───────────── 启动与关闭 ─────────────
@@ -93,9 +117,14 @@ public partial class MainWindow : Window
 
     private async Task StartAsync()
     {
+        if (!RuntimeGuard.IsCleanRuntime())
+        {
+            Application.Current.Shutdown();
+            return;
+        }
         Directory.CreateDirectory(DataRoot);
-        Title = $"电潮抖店客服平台 {version}";
-        license = new LicenseClient(new HttpClient { BaseAddress = new Uri(LicenseCenter), Timeout = TimeSpan.FromSeconds(20) }, LicenseProduct, version);
+        Title = "电潮抖店客服平台";
+        license = new LicenseClient(DirectNet.CreateHttpClient(TimeSpan.FromSeconds(20), new Uri(LicenseCenter)), LicenseProduct, version);
         Hide();
         if (!await EnsureLicenseAsync(interactive: true))
         {
@@ -135,25 +164,67 @@ public partial class MainWindow : Window
         convRepo = new ConversationRepository(db);
         settings = new SettingsRepository(db);
         phrases = new PhraseService(new PhraseRepository(db));
+        var pruned = vault.PruneEmptyAccounts();
+        if (pruned > 0) Log($"已自动清理 {pruned} 条无店铺残留子账号记录");
         shopRepo.SyncFromVault(vault.Load());
         var imported = db.ImportLegacyConversations(Path.Combine(DataRoot, "conversations.json"));
         if (imported > 0) Log($"导入旧版消息列表 {imported} 条（作为历史，不计等待）");
 
+        var msgRepo = new MessageRepository(db);
         inbox = new InboxService(convRepo.Waiting());
         channel = EventChannel.Create();
-        var pump = new EventPump(channel.Reader, inbox, convRepo, new MessageRepository(db), TimeSpan.FromMilliseconds(200), 100, Log);
+        var pump = new EventPump(channel.Reader, inbox, convRepo, msgRepo, TimeSpan.FromMilliseconds(200), 100, Log);
         pump.Changed += (shops, buyers) => Dispatcher.BeginInvoke(() => OnInboxChanged(buyers));
-        _ = Task.Run(() => pump.RunAsync(stop.Token));
+        pump.ShopIdentities += updates => ApplyExternalShopIdentities(updates, fromAuthoritativeDoudian: false);
+        pumpTask = Task.Run(() => pump.RunAsync(pumpStop.Token));
 
-        relogin = new AccountRelogin(vault, common.UserAgent, Log);
+        relogin = new AccountRelogin(vault, common.UserAgent, Log, _ => Dispatcher.BeginInvoke(() =>
+        {
+            ReloadShops();
+            Refresh();
+            UpdateStatus();
+        }));
         var maxPages = settings.Get("pageLimit", 8);
-        pages = new PagePool(PageHost, WarmHost, id => vault.LoadShop(id), Path.Combine(DataRoot, "Workbench"), maxPages, Log);
+        if (maxPages > 16)
+        {
+            maxPages = 12;
+            settings.Set("pageLimit", maxPages);
+        }
+        pages = new PagePool(PageHost, WarmHost, id => vault.LoadShop(id), Path.Combine(DataRoot, "Workbench"), maxPages, Log,
+            id =>
+            {
+                var accKey = shopRows.FirstOrDefault(s => s.ShopId == id)?.AccountKey;
+                if (string.IsNullOrEmpty(accKey)) return null;
+                var cred = vault.LoadCredential(accKey);
+                if (cred != null) return cred;
+                var loginId = vaultAccounts.FirstOrDefault(a => a.Key == accKey)?.LoginId ?? "";
+                return ShopVault.IsValidLoginAccount(loginId) ? new SavedAccountCredential(loginId, "") : null;
+            });
         pages.PageStatus += (shopId, text) => { if (shopId == openingShop || shopId == pages.Current) PageState.Text = text; };
+        pages.BackRequested += () => _ = StepBackChatAsync();
         _ = pages.WarmUpAsync();
-        breakReply = new BreakReplyRunner(settings, () => sessions, pages, inbox,
-            id => shopRows.FirstOrDefault(s => s.ShopId == id)?.ShopName ?? id, Log, stop.Token);
+        breakReply = new BreakReplyRunner(settings, msgRepo, new AiKeyStore(DataRoot), new HttpClient(), () => sessions, pages, inbox,
+            id => shopRows.FirstOrDefault(s => s.ShopId == id)?.ShopName ?? id,
+            () => RuntimeGuard.HasValidLicenseState(licenseSession, licenseStore, DateTimeOffset.Now),
+            Log, Dispatcher, stop.Token);
         pump.Classify = breakReply.Classify;
-        breakReply.Status += s => { breakStatus = s; UpdateTitle(); };
+        breakReply.Status += s => { breakStatus = s; UpdateTitle(); UpdateAiSummary(); };
+        breakReply.HumanReplied += (shopId, convId) =>
+        {
+            string? repliedNick;
+            lock (inbox) repliedNick = inbox.NickOf(shopId, convId);
+            if (!string.IsNullOrEmpty(repliedNick))
+            {
+                var sName = shopRows.FirstOrDefault(s => s.ShopId == shopId)?.ShopName ?? shopId;
+                recentChats.RecordActivity(shopId, sName, repliedNick, isCurrentPage: pages?.Current == shopId, DateTimeOffset.Now);
+                UpdateBackChatUi();
+            }
+        };
+        breakReply.UrgentAlert += () =>
+        {
+            if (settings?.Get("sound", true) == true) AlertSound.Play();
+            if (!IsActive) Flash();
+        };
 
         LoadSettingsView(maxPages);
         LoadBackOffice();
@@ -166,6 +237,7 @@ public partial class MainWindow : Window
         Refresh();
         UpdateStatus();
         Log($"工作台 {version} 启动，{shopRows.Count} 家店铺");
+        _ = SyncShopNamesLoopAsync();
         await CheckUpdateAsync();
     }
 
@@ -226,12 +298,13 @@ public partial class MainWindow : Window
         if (AccountInfo == null) return;
         if (licenseSession == null)
         {
-            AccountInfo.Text = offline ? "软件账号：离线使用中（连不上授权服务器）" : "软件账号：未登录";
+            AccountInfo.Text = offline ? "离线宽限使用中" : "未登录";
             return;
         }
         var s = licenseSession;
-        AccountInfo.Text = $"软件账号：{(string.IsNullOrEmpty(s.DisplayName) ? s.Login : $"{s.DisplayName}（{s.Login}）")}" +
-            $"\n有效期：{(s.AccountExpiresAt is { } e ? e.ToLocalTime().ToString("yyyy-MM-dd") : "长期")}　·　本账号已登录设备 {s.ActiveDeviceCount}/{s.MaxDevices} 台";
+        var who = string.IsNullOrEmpty(s.DisplayName) ? s.Login : $"{s.DisplayName}（{s.Login}）";
+        var exp = s.AccountExpiresAt is { } e ? e.ToLocalTime().ToString("yyyy-MM-dd") : "长期";
+        AccountInfo.Text = $"{who}　·　有效期：{exp}　·　设备 {s.ActiveDeviceCount} / {s.MaxDevices}";
     }
 
     private async void SignOut_Click(object sender, RoutedEventArgs e)
@@ -246,24 +319,60 @@ public partial class MainWindow : Window
 
     private void StartSessions()
     {
-        if (licenseSession == null && licenseStore.Load() == null) return; // 未授权不连店铺
+        if (!RuntimeGuard.HasValidLicenseState(licenseSession, licenseStore, DateTimeOffset.Now)) return; // 多点复核授权完整性，防止单点绕过登录框
         if (sessions == null)
-            sessions = SessionManager.Create(vault, common!, channel!.Writer, Log, settings!.Get("autoOnline", true));
+            sessions = SessionManager.Create(vault, common!, channel!.Writer, Log, settings!.Get("autoOnline", true),
+                relogin, shopId => Dispatcher.BeginInvoke(() => pages?.Close(shopId)));
         sessions.StartAll(shopRows.Select(ToRecord));
     }
 
     private ShopRecord ToRecord(ShopRow r) =>
-        vault.Load().Shops.FirstOrDefault(s => s.ShopId == r.ShopId) is { } v
+        vaultShops.TryGetValue(r.ShopId, out var v)
             ? new ShopRecord { ShopId = v.ShopId, ShopName = v.ShopName, AccountKey = r.AccountKey, Agent = v.Agent, SubjectId = v.SubjectId, MemberId = v.MemberId, Status = v.Status }
             : new ShopRecord { ShopId = r.ShopId, ShopName = r.ShopName, AccountKey = r.AccountKey, Agent = r.Agent, Status = "已登录" };
 
-    private void ReloadShops() => shopRows = shopRepo!.All().ToList();
+    private void ReloadShops()
+    {
+        shopRows = shopRepo!.All().ToList();
+        var ix = vault.Load();
+        vaultAccounts = ix.Accounts;
+        vaultShops = ix.Shops.GroupBy(s => s.ShopId).ToDictionary(g => g.Key, g => g.Last());
+    }
+
+    private static string DisplayAccountName(AccountRecord a, IEnumerable<ShopRecord> shops)
+    {
+        var agent = shops.FirstOrDefault(s => s.AccountKey == a.Key && !string.IsNullOrWhiteSpace(s.Agent))?.Agent ?? "";
+        var validLogin = ShopVault.IsValidLoginAccount(a.LoginId) ? a.LoginId.Trim() : "";
+        string baseName;
+        if (validLogin != "")
+            baseName = agent != "" && !string.Equals(validLogin, agent, StringComparison.OrdinalIgnoreCase) ? $"{validLogin}（{agent}）" : validLogin;
+        else if (!string.IsNullOrWhiteSpace(a.Label) && a.Label != a.Key)
+            baseName = a.Label;
+        else if (agent != "")
+            baseName = agent;
+        else
+            baseName = "抖店子账号";
+
+        return string.IsNullOrWhiteSpace(a.Remark) ? baseName : $"{baseName} [{a.Remark}]";
+    }
+
+    private List<AccountRecord> ExpiredAccounts(IReadOnlyDictionary<string, ShopConnState> states) =>
+        vaultAccounts.Where(a =>
+            a.Status == "需要重新登录" ||
+            vaultShops.Values.Any(s => s.AccountKey == a.Key && states.GetValueOrDefault(s.ShopId) == ShopConnState.LoginExpired))
+        .ToList();
 
     private void Shutdown()
     {
         stop.Cancel();
         tick.Stop();
-        try { sessions?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)); } catch (Exception) { }
+        try { sessions?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+        channel?.Writer.TryComplete();
+        try
+        {
+            if (pumpTask != null && !pumpTask.Wait(TimeSpan.FromSeconds(2))) pumpStop.Cancel();
+        }
+        catch (Exception) { }
         db?.Dispose();
     }
 
@@ -271,21 +380,88 @@ public partial class MainWindow : Window
 
     private int lastWaitingBuyers;
 
-    /// <summary>标题：等待买家数 + 软件名 + 自动回复状态。</summary>
-    private void UpdateTitle() =>
-        Title = (lastWaitingBuyers > 0 ? $"（{lastWaitingBuyers}）" : "") + $"电潮抖店客服平台 {version}" + (breakStatus == "" ? "" : $" · {breakStatus}");
+    private static readonly SolidColorBrush DotGreen = new(Color.FromRgb(0x22, 0xC5, 0x5E));
+    private static readonly SolidColorBrush DotAmber = new(Color.FromRgb(0xF5, 0x9E, 0x0B));
+    private static readonly SolidColorBrush DotSlate = new(Color.FromRgb(0x94, 0xA3, 0xB8));
+    private static readonly SolidColorBrush AlertRedBg = new(Color.FromRgb(0xFE, 0xF2, 0xF2));
+    private static readonly SolidColorBrush AlertRedBorder = new(Color.FromRgb(0xFC, 0xA5, 0xA5));
+    private static readonly SolidColorBrush AlertRedIcon = new(Color.FromRgb(0xDC, 0x26, 0x26));
+    private static readonly SolidColorBrush AlertRedText = new(Color.FromRgb(0x99, 0x1B, 0x1B));
+    private static readonly SolidColorBrush AlertAmberBg = new(Color.FromRgb(0xFF, 0xF7, 0xED));
+    private static readonly SolidColorBrush AlertAmberBorder = new(Color.FromRgb(0xFD, 0xBA, 0x74));
+    private static readonly SolidColorBrush AlertAmberIcon = new(Color.FromRgb(0xEA, 0x58, 0x0C));
+    private static readonly SolidColorBrush AlertAmberText = new(Color.FromRgb(0x9A, 0x34, 0x12));
+
+    private void UpdateTitle()
+    {
+        var offlineTag = lastAlertedOfflineCount > 0
+            ? $"[掉线 {lastAlertedOfflineCount}] "
+            : lastOfflineSnapshot is { ExpiredAccountKeys.Count: > 0 }
+                ? "[登录过期] "
+                : "";
+        Title = offlineTag + (lastWaitingBuyers > 0 ? $"（{lastWaitingBuyers}）" : "") + "电潮抖店客服平台";
+        if (breakReply == null) return;
+
+        var s = breakReply.AiSettings;
+        var now = DateTimeOffset.Now;
+        var active = AiReplyEngine.IsActiveNow(s, now);
+        var inRest = AiReplyEngine.IsInRestPeriod(s, now);
+
+        if (ManualRestToggle != null && ManualRestLabel != null)
+        {
+            syncingRestToggle = true;
+            ManualRestToggle.IsChecked = s.ManualRestMode;
+            ManualRestLabel.Text = s.ManualRestMode ? "休息中" : "临时休息";
+            syncingRestToggle = false;
+        }
+
+        if (AutoReplyDot != null && AutoReplyLabel != null)
+        {
+            if (active && inRest)
+            {
+                AutoReplyDot.Fill = DotAmber;
+                AutoReplyDot.Visibility = Visibility.Visible;
+                AutoReplyLabel.Text = "自动回复 · 休息";
+            }
+            else if (active)
+            {
+                AutoReplyDot.Fill = DotGreen;
+                AutoReplyDot.Visibility = Visibility.Visible;
+                AutoReplyLabel.Text = "自动回复 · 在岗";
+            }
+            else if (s.Enabled)
+            {
+                AutoReplyDot.Fill = DotSlate;
+                AutoReplyDot.Visibility = Visibility.Visible;
+                AutoReplyLabel.Text = "自动回复 · 待休息";
+            }
+            else
+            {
+                AutoReplyDot.Visibility = Visibility.Collapsed;
+                AutoReplyLabel.Text = "自动回复";
+            }
+        }
+
+        if (AutoReplyBtn != null)
+            AutoReplyBtn.ToolTip = breakStatus == "" ? AiReplyEngine.DescribeCurrentState(s, now) : breakStatus;
+    }
 
     private void OnInboxChanged(IReadOnlyList<ChatMessageEvent> buyers)
     {
+        // 先同步刷新左侧店铺列表与红标，同一时刻播放提示音，最后再执行后台预加载与自动回复调度，确保声音与画面严格同时到达
+        Refresh();
+        if (buyers.Count > 0)
+        {
+            if (settings?.Get("sound", true) == true) AlertSound.Play();
+            if (!IsActive) Flash();
+        }
+        UpdateStatus();
         breakReply?.OnBuyers(buyers);
         if (buyers.Count > 0)
         {
-            if (settings?.Get("sound", true) == true) System.Media.SystemSounds.Asterisk.Play();
-            if (!IsActive) Flash();
             foreach (var shopId in buyers.Select(b => b.ShopId).Distinct())
                 if (shopRows.FirstOrDefault(s => s.ShopId == shopId) is { } s) pages?.Preload(s.ShopId, s.ShopName);
         }
-        Refresh();
     }
 
     private void Refresh()
@@ -296,7 +472,7 @@ public partial class MainWindow : Window
         var now = DateTimeOffset.Now;
         long? group = (GroupPicker.SelectedItem as GroupRow)?.Id;
         List<(ShopRow Row, ShopInbox? Info)> list;
-        int waitingShops, waitingBuyers;
+        int waitingShops, waitingBuyers, flaggedOnly, totalFlagged;
         lock (inbox)
         {
             list = ShopListQuery.Filter(shopRows, view == NavView.Settings ? NavView.All : view, SearchBox.Text, view == NavView.Groups ? group : null, states, inbox)
@@ -304,6 +480,8 @@ public partial class MainWindow : Window
             var waiting = inbox.Waiting();
             waitingShops = waiting.Count;
             waitingBuyers = waiting.Sum(w => w.WaitingBuyers);
+            flaggedOnly = inbox.FlaggedWithoutWaitingCount;
+            totalFlagged = inbox.FlaggedCount;
         }
         var ordered = new List<ShopRowViewModel>(list.Count);
         foreach (var (row, info) in list)
@@ -315,27 +493,169 @@ public partial class MainWindow : Window
         }
         if (!rows.SequenceEqual(ordered))
         {
-            // 重排时保留多选（Ctrl/Shift 选中的店铺）
-            var selected = ShopList.SelectedItems.Cast<ShopRowViewModel>().ToList();
+            // 原位增量同步（避免 rows.Clear 全量销毁重建导致的列表闪烁与滚动跳动），同时保留多选
+            var selected = ShopList.SelectedItems.Cast<ShopRowViewModel>().ToHashSet();
+            var wanted = ordered.ToHashSet();
             refreshing = true;
-            rows.Clear();
-            foreach (var vm in ordered) rows.Add(vm);
-            foreach (var vm in selected.Where(rows.Contains)) ShopList.SelectedItems.Add(vm);
+            for (var i = rows.Count - 1; i >= 0; i--)
+            {
+                if (!wanted.Contains(rows[i])) rows.RemoveAt(i);
+            }
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var target = ordered[i];
+                if (i < rows.Count && ReferenceEquals(rows[i], target)) continue;
+                var existingIdx = rows.IndexOf(target);
+                if (existingIdx >= 0) rows.Move(existingIdx, i);
+                else rows.Insert(i, target);
+            }
+            foreach (var vm in selected.Where(wanted.Contains))
+            {
+                if (!ShopList.SelectedItems.Contains(vm)) ShopList.SelectedItems.Add(vm);
+            }
             refreshing = false;
         }
 
+        var snapshot = offlineAlerts.Evaluate(
+            shopRows.Where(s => !s.Hidden).Select(s => (s.ShopId, s.AccountKey)),
+            states,
+            sessions.DownSinceMap,
+            vaultAccounts.Where(a => a.Status == "需要重新登录").Select(a => a.Key),
+            now);
+        lastOfflineSnapshot = snapshot;
+        lastAlertedOfflineCount = snapshot.TotalAlertedShops;
+
+        var alertedLoginExpiredSet = snapshot.LoginExpiredShopIds.ToHashSet(StringComparer.Ordinal);
+        var expiredAccs = vaultAccounts.Where(a =>
+            a.Status == "需要重新登录" ||
+            vaultShops.Values.Any(s => s.AccountKey == a.Key && alertedLoginExpiredSet.Contains(s.ShopId)))
+            .ToList();
+
+        if (expiredAccs.Count > 0)
+        {
+            var firstLabel = DisplayAccountName(expiredAccs[0], vaultShops.Values);
+            ExpiredWarnText.Text = expiredAccs.Count == 1
+                ? $"子账号「{firstLabel}」登录已过期"
+                : $"「{firstLabel}」等 {expiredAccs.Count} 个子账号登录已过期";
+            ExpiredWarnBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ExpiredWarnBar.Visibility = Visibility.Collapsed;
+        }
+
+        if (snapshot.SustainedDisconnectedShopIds.Count > 0)
+        {
+            var firstOffName = ShopNameOf(snapshot.SustainedDisconnectedShopIds[0]);
+            OfflineWarnText.Text = snapshot.SustainedDisconnectedShopIds.Count == 1
+                ? $"{firstOffName} 已掉线"
+                : $"{firstOffName} 等 {snapshot.SustainedDisconnectedShopIds.Count} 家店铺已掉线";
+            OfflineWarnBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            OfflineWarnBar.Visibility = Visibility.Collapsed;
+        }
+
+        if (snapshot.ShowBanner)
+        {
+            if (snapshot.HasLoginExpired)
+            {
+                OfflineAlertBar.Background = AlertRedBg;
+                OfflineAlertBar.BorderBrush = AlertRedBorder;
+                OfflineAlertIcon.Foreground = AlertRedIcon;
+                OfflineAlertText.Foreground = AlertRedText;
+                OfflineReloginBtn.Visibility = expiredAccs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (expiredAccs.Count == 1)
+                {
+                    var label = DisplayAccountName(expiredAccs[0], vaultShops.Values);
+                    OfflineAlertText.Text = snapshot.TotalAlertedShops > 0
+                        ? $"子账号「{label}」登录已过期（当前 {snapshot.TotalAlertedShops} 家店铺掉线），请重新登录"
+                        : $"子账号「{label}」登录已过期，请重新登录";
+                }
+                else if (expiredAccs.Count > 1)
+                {
+                    var label = DisplayAccountName(expiredAccs[0], vaultShops.Values);
+                    OfflineAlertText.Text = snapshot.TotalAlertedShops > 0
+                        ? $"「{label}」等 {expiredAccs.Count} 个子账号登录已过期（当前 {snapshot.TotalAlertedShops} 家店铺掉线），请重新登录"
+                        : $"「{label}」等 {expiredAccs.Count} 个子账号登录已过期，请重新登录";
+                }
+                else
+                {
+                    var firstShop = ShopNameOf(snapshot.LoginExpiredShopIds[0]);
+                    OfflineAlertText.Text = snapshot.LoginExpiredShopIds.Count == 1
+                        ? $"店铺「{firstShop}」登录已失效，请重新登录"
+                        : $"「{firstShop}」等 {snapshot.LoginExpiredShopIds.Count} 家店铺登录已失效，请重新登录";
+                }
+            }
+            else
+            {
+                OfflineAlertBar.Background = AlertAmberBg;
+                OfflineAlertBar.BorderBrush = AlertAmberBorder;
+                OfflineAlertIcon.Foreground = AlertAmberIcon;
+                OfflineAlertText.Foreground = AlertAmberText;
+                OfflineReloginBtn.Visibility = Visibility.Collapsed;
+                var firstShop = ShopNameOf(snapshot.SustainedDisconnectedShopIds[0]);
+                OfflineAlertText.Text = snapshot.SustainedDisconnectedShopIds.Count == 1
+                    ? $"店铺「{firstShop}」已掉线，正在自动重连，请检查网络或重新登录"
+                    : $"「{firstShop}」等 {snapshot.SustainedDisconnectedShopIds.Count} 家店铺已掉线，正在自动重连，请检查网络或重新登录";
+            }
+            OfflineAlertBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            OfflineAlertBar.Visibility = Visibility.Collapsed;
+        }
+
+        if (snapshot.ShouldAlertNow && !loggingIn)
+        {
+            Log($"掉线提醒触发：{OfflineAlertText.Text}");
+            if (settings?.Get("offlineSound", true) == true)
+                AlertSound.PlayOfflineAlert(snapshot.HasLoginExpired);
+            if (!IsActive) Flash();
+        }
+
+        var notOnlineRows = shopRows
+            .Where(s => !s.Hidden && states.GetValueOrDefault(s.ShopId) == ShopConnState.Online &&
+                        agentStatuses.TryGetValue(s.ShopId, out var ag) && ag is AgentStatus.Rest or AgentStatus.Offline)
+            .ToList();
+        notOnlineShopIds = notOnlineRows.Select(s => s.ShopId).ToList();
+        if (notOnlineRows.Count > 0)
+        {
+            RestWarnText.Text = notOnlineRows.Count == 1
+                ? $"{notOnlineRows[0].ShopName} 处于小休/离线"
+                : $"{notOnlineRows[0].ShopName} 等 {notOnlineRows.Count} 家处于小休/离线";
+            RestWarnBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RestWarnBar.Visibility = Visibility.Collapsed;
+        }
+
+        if (totalFlagged > 0)
+        {
+            MissedWarnText.Text = $"{totalFlagged} 家店有断线核对提示";
+            MissedWarnBar.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            MissedWarnBar.Visibility = Visibility.Collapsed;
+        }
+
+        var attentionShops = waitingShops + flaggedOnly;
         var offline = states.Count(s => s.Value is ShopConnState.Disconnected or ShopConnState.LoginExpired);
-        WaitingBadge.Visibility = waitingShops > 0 ? Visibility.Visible : Visibility.Collapsed;
-        WaitingBadgeText.Text = waitingShops.ToString();
+        WaitingBadge.Visibility = attentionShops > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WaitingBadgeText.Text = attentionShops.ToString();
         OfflineBadge.Visibility = offline > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OfflineBadge.Background = snapshot.HasLoginExpired ? AlertRedIcon : DotAmber;
         OfflineBadgeText.Text = offline.ToString();
         lastWaitingBuyers = waitingBuyers;
         UpdateTitle();
         EmptyHint.Text = rows.Count > 0 ? "" : view switch
         {
-            NavView.Waiting => shopRows.Count == 0 ? "还没有店铺。到「设置」里点「登录子账号」，登录后自动添加名下全部店铺。" : "暂时没有待回复的买家",
-            NavView.Offline => "所有店铺都在线",
-            _ => SearchBox.Text.Trim() == "" ? "没有店铺" : "没有符合搜索的店铺",
+            NavView.Waiting => shopRows.Count == 0 ? "前往左下角「设置」登录子账号" : "暂无待回复消息",
+            NavView.Offline => "全部店铺在线",
+            _ => SearchBox.Text.Trim() == "" ? "暂无店铺" : "无匹配结果",
         };
     }
 
@@ -343,33 +663,82 @@ public partial class MainWindow : Window
     {
         if (sessions == null || pages == null) return;
         var states = sessions.States;
-        OnlineState.Text = $"在线 {states.Count(s => s.Value == ShopConnState.Online)}/{shopRows.Count} 家店铺";
-        try
+        var agentStatuses = sessions.AgentStatuses;
+        var connCount = states.Count(s => s.Value == ShopConnState.Online);
+        var restOrOff = shopRows.Count(s => !s.Hidden && states.GetValueOrDefault(s.ShopId) == ShopConnState.Online &&
+            agentStatuses.TryGetValue(s.ShopId, out var ag) && ag is AgentStatus.Rest or AgentStatus.Offline);
+        if (lastAlertedOfflineCount > 0 || lastOfflineSnapshot is { ExpiredAccountKeys.Count: > 0 })
         {
-            using var proc = Process.GetCurrentProcess();
-            long total = proc.PrivateMemorySize64;
-            var browsers = 0;
-            foreach (var id in pages.BrowserProcessIds())
-            {
-                try { using var p = Process.GetProcessById(id); total += p.PrivateMemorySize64; browsers++; }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { }
-            }
-            ResourceState.Text = $"已打开页面 {pages.Count}/{pages.Limit} 家 · 共 {total / 1048576.0:N0} MiB（浏览器进程 {browsers} 个）";
+            OnlineState.Text = lastAlertedOfflineCount > 0
+                ? $"{connCount}/{shopRows.Count} 在线 · {lastAlertedOfflineCount} 掉线"
+                : $"{connCount}/{shopRows.Count} 在线 · 登录过期";
+            OnlineState.Foreground = AlertRedIcon;
+            OnlineState.FontWeight = FontWeights.SemiBold;
+            OnlineState.Cursor = Cursors.Hand;
+            OnlineState.ToolTip = "点击查看掉线店铺";
         }
-        catch (Exception) { }
+        else
+        {
+            OnlineState.Text = restOrOff > 0
+                ? $"{connCount}/{shopRows.Count} 在线 · {restOrOff} 小休"
+                : $"{connCount}/{shopRows.Count} 在线";
+            OnlineState.Foreground = (Brush)FindResource("Muted");
+            OnlineState.FontWeight = FontWeights.Normal;
+            OnlineState.Cursor = Cursors.Arrow;
+            OnlineState.ToolTip = null;
+        }
+        ResourceState.Text = $"活跃页面 {pages.Count} / {pages.Limit}";
+        ResourceState.ToolTip = cachedMemTip;
+
+        // 进程内存统计移出界面线程，每 30 秒在后台线程异步低频采样一次，彻底消除每 2 秒遍历系统进程导致的界面微卡顿
+        var nowTick = Environment.TickCount64;
+        if (nowTick - lastMemSampleTick >= 30_000 && Interlocked.CompareExchange(ref samplingMem, 1, 0) == 0)
+        {
+            lastMemSampleTick = nowTick;
+            var pids = pages.BrowserProcessIds().ToArray();
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    using var proc = Process.GetCurrentProcess();
+                    long total = proc.PrivateMemorySize64;
+                    var browsers = 0;
+                    foreach (var id in pids)
+                    {
+                        try { using var p = Process.GetProcessById(id); total += p.PrivateMemorySize64; browsers++; }
+                        catch (ArgumentException) { }
+                        catch (InvalidOperationException) { }
+                    }
+                    var tip = $"内存占用约 {total / 1048576.0:N0} MB（浏览器进程 {browsers} 个）";
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        cachedMemTip = tip;
+                        if (ResourceState != null) ResourceState.ToolTip = tip;
+                    });
+                }
+                catch (Exception) { }
+                finally { Interlocked.Exchange(ref samplingMem, 0); }
+            });
+        }
     }
 
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton { Tag: string tag }) return;
-        view = Enum.Parse<NavView>(tag);
+        view = tag switch
+        {
+            "All" => NavView.All,
+            "Groups" => NavView.Groups,
+            "Offline" => NavView.Offline,
+            "Settings" => NavView.Settings,
+            _ => NavView.Waiting,
+        };
         ListTitle.Text = view switch
         {
-            NavView.Waiting => "有消息的店铺",
+            NavView.Waiting => "有消息",
             NavView.All => "全部店铺",
-            NavView.Groups => "按分组",
-            NavView.Offline => "掉线的店铺",
+            NavView.Groups => "分组",
+            NavView.Offline => "掉线店铺",
             _ => "全部店铺",
         };
         if (GroupBar == null) return;
@@ -378,12 +747,62 @@ public partial class MainWindow : Window
         // 官方页面是原生浏览器窗口，总是画在 WPF 内容之上；显示设置时必须把页面区隐藏，否则设置被挡住
         PageHost.Visibility = view == NavView.Settings ? Visibility.Collapsed : Visibility.Visible;
         if (view == NavView.Groups) LoadGroups();
-        if (view == NavView.Settings) RefreshAccounts();
+        if (view == NavView.Settings)
+        {
+            RefreshAccounts();
+            if (!loading && Environment.TickCount64 - lastUpdateProbeTick >= 60_000)
+                _ = ProbeUpdateOnceAsync(manual: false);
+        }
         Refresh();
     }
 
     private void Search_Changed(object sender, TextChangedEventArgs e) => Refresh();
     private void GroupPicker_Changed(object sender, SelectionChangedEventArgs e) => Refresh();
+
+    private string ShopNameOf(string shopId) =>
+        shopRows.FirstOrDefault(s => s.ShopId == shopId)?.ShopName is { Length: > 0 } n ? n : shopId;
+
+    private void ViewOffline_Click(object sender, RoutedEventArgs e) => NavOffline.IsChecked = true;
+
+    private void OnlineState_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (lastAlertedOfflineCount > 0 || lastOfflineSnapshot is { ExpiredAccountKeys.Count: > 0 })
+            NavOffline.IsChecked = true;
+    }
+
+    private void DismissOfflineAlert_Click(object sender, RoutedEventArgs e)
+    {
+        if (lastOfflineSnapshot != null) offlineAlerts.Dismiss(lastOfflineSnapshot);
+        OfflineAlertBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void TestOfflineSound_Click(object sender, RoutedEventArgs e) =>
+        AlertSound.PlayOfflineAlert(hasLoginExpired: true);
+
+    private void RestWarn_Click(object sender, MouseButtonEventArgs e) => NavAll.IsChecked = true;
+
+    private async void RestOnline_Click(object sender, RoutedEventArgs e)
+    {
+        if (notOnlineShopIds.Count > 0)
+            await ApplyStatusAsync(notOnlineShopIds.ToList(), AgentStatus.Online, confirm: true);
+    }
+
+    private void ShopList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e) =>
+        selectedBeforeMouseDown = ShopList.SelectedItems.Count == 1 && ShopList.SelectedItem is ShopRowViewModel cur ? cur.ShopId : null;
+
+    private async void ShopList_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        // 已选中的店铺再次单击时，SelectionChanged 不会触发，这里补触发以定位新进来的等待买家
+        if (refreshing || Keyboard.Modifiers != ModifierKeys.None) return;
+        var hit = e.OriginalSource as DependencyObject;
+        while (hit != null && hit is not ListBoxItem) hit = VisualTreeHelper.GetParent(hit);
+        if ((hit as ListBoxItem)?.DataContext is ShopRowViewModel vm &&
+            selectedBeforeMouseDown == vm.ShopId &&
+            ShopList.SelectedItems.Count == 1 && ShopList.SelectedItem == vm)
+        {
+            await OpenShopAsync(vm.ShopId, vm.Name);
+        }
+    }
 
     private async void ShopList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -400,39 +819,136 @@ public partial class MainWindow : Window
         return selected.Count > 1 && selected.Contains(menuRow) ? selected : [menuRow];
     }
 
-    /// <summary>显示该店官方页面，并自动点开等待最久的买家。</summary>
-    private async Task OpenShopAsync(string shopId, string name)
+    /// <summary>显示该店官方页面，并自动点开等待最久（或指定回退）的买家。</summary>
+    private async Task OpenShopAsync(string shopId, string name, string? overrideNick = null, bool recordHistory = true)
     {
         if (pages == null) return;
         if (view == NavView.Settings) NavAll.IsChecked = true;
         openingShop = shopId;
         PageHint.Visibility = Visibility.Collapsed;
         string? nick;
+        bool hasWaiting;
         lock (inbox)
         {
             inbox.ClearFlag(shopId);
-            nick = inbox.OldestWaitingNick(shopId);
+            nick = !string.IsNullOrEmpty(overrideNick) ? overrideNick : inbox.OldestWaitingNick(shopId);
+            hasWaiting = inbox.Get(shopId)?.WaitingBuyers > 0;
         }
+        var latestName = shopRows.FirstOrDefault(s => s.ShopId == shopId)?.ShopName;
+        if (!string.IsNullOrWhiteSpace(latestName)) name = latestName;
+        if (recordHistory)
+        {
+            recentChats.Visit(shopId, name, nick, DateTimeOffset.Now);
+            UpdateBackChatUi();
+        }
+        var agent = AgentOf(shopId);
+        var baseTitle = string.IsNullOrEmpty(agent) ? name : $"{name} · {agent}";
         try
         {
             var core = await pages.ShowAsync(shopId, name);
             if (openingShop != shopId) return;
+            var refreshedName = shopRows.FirstOrDefault(s => s.ShopId == shopId)?.ShopName;
+            if (!string.IsNullOrWhiteSpace(refreshedName) && refreshedName != name)
+            {
+                name = refreshedName;
+                agent = AgentOf(shopId);
+                baseTitle = string.IsNullOrEmpty(agent) ? name : $"{name} · {agent}";
+            }
             if (string.IsNullOrEmpty(nick))
             {
-                PageState.Text = $"{name} · 客服 {AgentOf(shopId)}";
+                PageState.Text = hasWaiting ? $"{baseTitle} · 请在列表查看新会话" : baseTitle;
+                Refresh();
                 return;
             }
-            PageState.Text = $"{name}：正在打开买家「{nick}」的会话…";
             var r = await PageActions.OpenConversationAsync(core, nick);
             if (openingShop != shopId) return;
-            if (r.Ok) PageState.Text = $"{name} · 客服 {AgentOf(shopId)} · 正在接待「{nick}」";
-            else PageState.Text = $"{name}：{r.Message}。{CopyToClipboard(nick, "买家昵称")}，可在飞鸽里按 Ctrl+F 粘贴搜索";
+            PageState.Text = r.Ok
+                ? $"{baseTitle} · {nick}"
+                : $"{baseTitle} · {CopyToClipboard(nick, "已复制昵称")}（Ctrl+F 搜索）";
         }
         catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or TaskCanceledException)
         {
-            if (openingShop == shopId) PageState.Text = $"{name}：页面没打开（{ex.Message}）";
+            if (openingShop == shopId) PageState.Text = $"{name} · 加载失败（{ex.Message}）";
         }
         Refresh();
+    }
+
+    private void UpdateBackChatUi()
+    {
+        if (BackChatBtn != null)
+        {
+            var prev = recentChats.Previous;
+            BackChatBtn.IsEnabled = prev != null;
+            BackChatBtn.ToolTip = prev != null
+                ? $"退回上一个聊天：{prev.DisplayTitle}（快捷键 Alt + ←）"
+                : "退回上一个接待的聊天（Alt + ←）";
+        }
+        if (RecentChatsBtn != null)
+        {
+            RecentChatsBtn.IsEnabled = recentChats.Count > 0;
+        }
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers == ModifierKeys.Alt && (e.SystemKey == Key.Left || e.Key == Key.Left))
+        {
+            e.Handled = true;
+            _ = StepBackChatAsync();
+        }
+    }
+
+    private async void BackChat_Click(object sender, RoutedEventArgs e) => await StepBackChatAsync();
+
+    private async Task StepBackChatAsync()
+    {
+        if (recentChats.StepBack() is not { } target) return;
+        UpdateBackChatUi();
+        SelectRowSilently(target.ShopId);
+        await OpenShopAsync(target.ShopId, target.ShopName, overrideNick: target.BuyerNick, recordHistory: false);
+    }
+
+    private void RecentChats_Click(object sender, RoutedEventArgs e)
+    {
+        var list = recentChats.ListRecent(15);
+        if (list.Count == 0 || sender is not UIElement anchor) return;
+        var menu = new ContextMenu
+        {
+            PlacementTarget = anchor,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+        };
+        foreach (var (entry, isCurrent) in list)
+        {
+            var timeStr = entry.At.ToLocalTime().ToString("HH:mm");
+            var item = new MenuItem
+            {
+                Header = $"{entry.DisplayTitle}   ({timeStr})",
+                IsChecked = isCurrent,
+            };
+            var captured = entry;
+            item.Click += async (_, _) =>
+            {
+                SelectRowSilently(captured.ShopId);
+                await OpenShopAsync(captured.ShopId, captured.ShopName, overrideNick: captured.BuyerNick, recordHistory: true);
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void SelectRowSilently(string shopId)
+    {
+        refreshing = true;
+        try
+        {
+            var vm = rows.FirstOrDefault(r => r.ShopId == shopId);
+            ShopList.SelectedItem = vm;
+            if (vm != null) ShopList.ScrollIntoView(vm);
+        }
+        finally
+        {
+            refreshing = false;
+        }
     }
 
     /// <summary>页面动作失败时把昵称或短语放进剪贴板，返回给提示语用的文字。</summary>
@@ -507,6 +1023,14 @@ public partial class MainWindow : Window
         Refresh();
     }
 
+    private void ClearMissedFlags_Click(object sender, RoutedEventArgs e)
+    {
+        int cleared;
+        lock (inbox) cleared = inbox.ClearAllFlags();
+        if (cleared > 0) Log($"已一键清除 {cleared} 家店铺的「断线重连，请核对」提示");
+        Refresh();
+    }
+
     private void EditNote_Click(object sender, RoutedEventArgs e)
     {
         if (menuRow == null) return;
@@ -528,12 +1052,15 @@ public partial class MainWindow : Window
             var jar = await relogin!.ReloginAsync(record, stop.Token);
             if (jar == null)
             {
-                PageState.Text = $"{row.ShopName}：子账号登录已失效，请到「设置」点「登录子账号」重新登录";
+                var acc = vault.Load().Accounts.FirstOrDefault(a => a.Key == record.AccountKey);
+                await LoginOrReloginQueueAsync(acc != null ? [acc] : null);
                 return;
             }
             await sessions!.RestartAsync(record);
+            lock (inbox) inbox.ClearFlag(row.ShopId);
             pages!.Close(row.ShopId);
             PageState.Text = $"{row.ShopName}：已重新登录";
+            Refresh();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -547,7 +1074,13 @@ public partial class MainWindow : Window
     {
         var targets = MenuTargets();
         if (targets.Count == 0 || sender is not MenuItem { Tag: string tag }) return;
-        await ApplyStatusAsync(targets.Select(t => t.ShopId).ToList(), Enum.Parse<AgentStatus>(tag), confirm: targets.Count > 1);
+        var targetStatus = tag switch
+        {
+            "Rest" => AgentStatus.Rest,
+            "Offline" => AgentStatus.Offline,
+            _ => AgentStatus.Online,
+        };
+        await ApplyStatusAsync(targets.Select(t => t.ShopId).ToList(), targetStatus, confirm: targets.Count > 1);
     }
 
     /// <summary>「批量操作」：对当前列表（可先搜索或选分组筛选）或所选店铺批量改状态、退出。</summary>
@@ -702,8 +1235,24 @@ public partial class MainWindow : Window
         PageLimit.ItemsSource = PageChoices.Contains(maxPages) ? PageChoices : PageChoices.Append(maxPages).Order().ToArray();
         PageLimit.SelectedItem = maxPages;
         SoundOn.IsChecked = settings!.Get("sound", true);
+        OfflineSoundOn.IsChecked = settings.Get("offlineSound", true);
         AutoOnline.IsChecked = settings.Get("autoOnline", true);
-        AboutText.Text = $"版本 {version}\n数据目录：{DataRoot}\n登录资料用 Windows 加密，只在本机本用户可用，换电脑需重新登录。";
+        UpdateAiSummary();
+        AboutText.Text = $"电潮抖店客服平台  v{version}";
+    }
+
+    private void UpdateAiSummary()
+    {
+        if (AiReplySummary == null || breakReply == null) return;
+        AiReplySummary.Text = AiReplyEngine.DescribeCurrentState(breakReply.AiSettings, DateTimeOffset.Now);
+    }
+
+    private void ManualRest_Changed(object sender, RoutedEventArgs e)
+    {
+        if (loading || syncingRestToggle || breakReply == null || ManualRestToggle == null) return;
+        breakReply.SetManualRestMode(ManualRestToggle.IsChecked == true);
+        UpdateTitle();
+        UpdateAiSummary();
     }
 
     private void PageLimit_Changed(object sender, SelectionChangedEventArgs e)
@@ -718,14 +1267,19 @@ public partial class MainWindow : Window
     {
         if (loading || settings == null) return;
         settings.Set("sound", SoundOn.IsChecked == true);
+        settings.Set("offlineSound", OfflineSoundOn.IsChecked == true);
         settings.Set("autoOnline", AutoOnline.IsChecked == true);
     }
 
-    private void BreakReply_Click(object sender, RoutedEventArgs e)
+    private void AiReply_Click(object sender, RoutedEventArgs e)
     {
-        if (breakReply == null || phrases == null) return;
-        var w = new BreakReplyWindow(breakReply.Settings, phrases.Search("", null).Select(p => p.Text).ToList()) { Owner = this };
-        if (w.ShowDialog() == true && w.Result != null) breakReply.Save(w.Result);
+        if (breakReply == null) return;
+        var w = new AiReplyWindow(breakReply.AiSettings, breakReply.LoadAiKey(), shopRows, breakReply.AiHttp) { Owner = this };
+        if (w.ShowDialog() == true && w.Result != null && w.ApiKeyResult != null)
+        {
+            breakReply.SaveAi(w.Result, w.ApiKeyResult);
+            UpdateAiSummary();
+        }
     }
 
     private async void RobotAll_Click(object sender, RoutedEventArgs e)
@@ -736,27 +1290,129 @@ public partial class MainWindow : Window
     private void RefreshAccounts()
     {
         AccountPanel.Children.Clear();
+        vault.PruneEmptyAccounts();
         var ix = vault.Load();
+        vaultAccounts = ix.Accounts;
+        var states = sessions?.States ?? new Dictionary<string, ShopConnState>();
+        var expiredSet = ExpiredAccounts(states).Select(a => a.Key).ToHashSet();
+
+        if (ReloginAllBtn != null)
+        {
+            if (ix.Accounts.Count == 0)
+            {
+                ReloginAllBtn.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                ReloginAllBtn.Visibility = Visibility.Visible;
+                ReloginAllBtn.Content = expiredSet.Count > 0 ? $"一键重登 ({expiredSet.Count})" : "全部重登";
+            }
+        }
+
         if (ix.Accounts.Count == 0)
         {
-            AccountPanel.Children.Add(new TextBlock { Text = "还没有登录任何子账号。", Foreground = Brushes.Gray });
+            AccountPanel.Children.Add(new TextBlock { Text = "暂无已登录子账号", Foreground = new SolidColorBrush(Color.FromRgb(0x98, 0xA2, 0xB3)), FontSize = 12.5 });
             return;
         }
-        foreach (var a in ix.Accounts)
+        var ordered = ix.Accounts
+            .Select(a => (Account: a, Count: ix.Shops.Count(s => s.AccountKey == a.Key && s.Status == "已登录")))
+            .OrderByDescending(x => expiredSet.Contains(x.Account.Key))
+            .ThenByDescending(x => x.Count)
+            .ToList();
+
+        for (var i = 0; i < ordered.Count; i++)
         {
-            var count = ix.Shops.Count(s => s.AccountKey == a.Key && s.Status == "已登录");
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var (a, count) = ordered[i];
+            var isExp = expiredSet.Contains(a.Key);
+            if (i > 0)
+                AccountPanel.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0xF2, 0xF4, 0xF7)), Margin = new Thickness(0, 6, 0, 6) });
+
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var accCopy = a;
             var key = a.Key;
-            var name = a.Label == "" ? a.Key : a.Label;
-            var button = new Button { Content = "退出该子账号", Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(10, 3, 10, 3), MinHeight = 0 };
-            button.Click += async (_, _) => await LogoutAccountAsync(key, name, count);
-            DockPanel.SetDock(button, Dock.Right);
-            row.Children.Add(button);
-            row.Children.Add(new TextBlock
+            var name = DisplayAccountName(a, ix.Shops);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var remarkBtn = new Button
             {
-                VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
-                Text = $"子账号 {name}：{a.Status}，{count} 家店铺" + (a.ProbedAt is { } t ? $"（{t:MM-dd HH:mm} 登录）" : ""),
+                Content = "备注",
+                Padding = new Thickness(10, 3, 10, 3),
+                MinHeight = 28,
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "设置子账号备注名称（方便区分多个客服号）",
+            };
+            remarkBtn.Click += (_, _) =>
+            {
+                if (PromptWindow.Ask(this, "子账号备注", $"「{name}」的备注（留空清除）：", accCopy.Remark) is { } rmk)
+                {
+                    vault.SetAccountRemark(key, rmk);
+                    ReloadShops();
+                    RefreshAccounts();
+                    Refresh();
+                }
+            };
+
+            var reloginBtn = new Button
+            {
+                Content = "重登",
+                Padding = new Thickness(12, 3, 12, 3),
+                MinHeight = 28,
+                FontSize = 12,
+                ToolTip = a.HasSavedPassword ? "自动填入已保存的邮箱与密码，核对后手动点击登录" : "打开登录页手动登录一次，勾选保存后下次自动填入",
+            };
+            if (isExp && TryFindResource("AccentButton") is Style accent)
+                reloginBtn.Style = accent;
+            reloginBtn.Click += async (_, _) => await LoginOrReloginQueueAsync([accCopy]);
+
+            var logoutBtn = new Button { Content = "退出", Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(12, 3, 12, 3), MinHeight = 28, FontSize = 12 };
+            logoutBtn.Click += async (_, _) => await LogoutAccountAsync(key, name, count);
+
+            rightBtns.Children.Add(remarkBtn);
+            rightBtns.Children.Add(reloginBtn);
+            rightBtns.Children.Add(logoutBtn);
+            DockPanel.SetDock(rightBtns, Dock.Right);
+            row.Children.Add(rightBtns);
+
+            var infoLine = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            infoLine.Children.Add(new TextBlock
+            {
+                Text = name,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x18, 0x22, 0x30)),
+                MaxWidth = 280,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
             });
+            infoLine.Children.Add(new TextBlock
+            {
+                Text = $"   {count} 家店铺",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x66, 0x70, 0x85)),
+                FontSize = 12.5,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            if (isExp)
+            {
+                infoLine.Children.Add(new TextBlock
+                {
+                    Text = "   · 登录已过期",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)),
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            else if (a.HasSavedPassword)
+            {
+                infoLine.Children.Add(new TextBlock
+                {
+                    Text = "   · 支持一键重登",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A)),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            row.Children.Add(infoLine);
             AccountPanel.Children.Add(row);
         }
     }
@@ -797,8 +1453,10 @@ public partial class MainWindow : Window
             shopRepo!.Delete(id);
             convRepo!.DeleteShop(id);
             lock (inbox) inbox.RemoveShop(id);
+            recentChats.RemoveShop(id);
             rowById.Remove(id);
         }
+        UpdateBackChatUi();
         if (removeAccount != null) vault.RemoveAccount(removeAccount);
         ReloadShops();
         Refresh();
@@ -811,7 +1469,25 @@ public partial class MainWindow : Window
     private void OpenLogFolder_Click(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{DataRoot}\"") { UseShellExecute = true });
 
-    private async void Login_Click(object sender, RoutedEventArgs e)
+    private async void Login_Click(object sender, RoutedEventArgs e) =>
+        await LoginOrReloginQueueAsync(null);
+
+    private async void ReloginExpired_Click(object sender, RoutedEventArgs e)
+    {
+        var states = sessions?.States ?? new Dictionary<string, ShopConnState>();
+        var targets = ExpiredAccounts(states);
+        if (targets.Count > 0) await LoginOrReloginQueueAsync(targets);
+    }
+
+    private async void ReloginAll_Click(object sender, RoutedEventArgs e)
+    {
+        var states = sessions?.States ?? new Dictionary<string, ShopConnState>();
+        var expired = ExpiredAccounts(states);
+        var targets = expired.Count > 0 ? expired : vault.Load().Accounts;
+        if (targets.Count > 0) await LoginOrReloginQueueAsync(targets);
+    }
+
+    private async Task LoginOrReloginQueueAsync(IReadOnlyList<AccountRecord>? queueTargets)
     {
         if (loggingIn || common == null || pages == null) return;
         Microsoft.Web.WebView2.Core.CoreWebView2Environment env;
@@ -821,31 +1497,94 @@ public partial class MainWindow : Window
             MessageBox.Show(this, $"无法启动浏览器组件（需要 Microsoft Edge WebView2 运行时）：{ex.Message}", "登录子账号");
             return;
         }
-        var dialog = new LoginWindow(env, common.UserAgent) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.Account == null) return;
 
         loggingIn = true;
         LoginButton.IsEnabled = false;
-        var total = dialog.Probe?.Shops.Count(s => s.CanLogin) ?? 0;
-        var done = 0;
-        LoginState.Text = $"子账号已登录，正在登录名下 {total} 家店铺…";
+        if (ReloginAllBtn != null) ReloginAllBtn.IsEnabled = false;
         try
         {
-            var account = dialog.Account;
-            var result = await Task.Run(() => BatchLogin.RunAsync(vault, account, common.UserAgent, "", _ => true, 20,
-                line =>
+            var items = queueTargets ?? [new AccountRecord()];
+            var totalSucceededShops = 0;
+            var completedAccounts = 0;
+
+            for (var idx = 0; idx < items.Count; idx++)
+            {
+                var targetAcc = items[idx];
+                var isRelogin = queueTargets != null;
+                var cred = isRelogin ? vault.LoadCredential(targetAcc.Key) : null;
+                var prefillLogin = cred?.LoginId is { Length: > 0 } cl ? cl : targetAcc.LoginId;
+                var prefillPwd = cred?.Password ?? "";
+                var displayName = isRelogin ? DisplayAccountName(targetAcc, vaultShops.Values) : "";
+                var queueHint = isRelogin && items.Count > 1 ? $"({idx + 1}/{items.Count}) {displayName}" : null;
+
+                var dialog = new LoginWindow(
+                    env, common.UserAgent,
+                    prefillLogin: prefillLogin,
+                    prefillPassword: prefillPwd,
+                    defaultRememberPwd: true,
+                    queueHint: queueHint)
+                { Owner = this };
+
+                if (dialog.ShowDialog() != true || dialog.Account == null)
                 {
-                    Log(line);
-                    if (line.StartsWith("  ")) Dispatcher.BeginInvoke(() => LoginState.Text = $"正在登录店铺 {Interlocked.Increment(ref done)}/{total} …");
-                }, stop.Token));
-            var failed = result.Shops.Where(s => s.Status != "已登录").ToList();
-            LoginState.Text = $"完成：{result.Succeeded}/{result.Attempted} 家成功，用时 {result.Elapsed.TotalSeconds:N1} 秒" +
-                (failed.Count == 0 ? "" : $"；失败 {failed.Count} 家：{string.Join("、", failed.Take(3).Select(s => s.ShopName))}（可再点「登录子账号」重试）");
-            shopRepo!.SyncFromVault(vault.Load());
-            ReloadShops();
-            StartSessions();
-            RefreshAccounts();
-            Refresh();
+                    if (dialog.Skipped) continue;
+                    break;
+                }
+
+                var total = dialog.Probe?.Shops.Count(s => s.CanLogin) ?? 0;
+                var done = 0;
+                LoginState.Text = $"子账号已验证，正在同步名下 {total} 家店铺…";
+
+                var account = dialog.Account;
+                var loginId = dialog.CapturedLoginId;
+                var result = await Task.Run(() => BatchLogin.RunAsync(vault, account, common.UserAgent, "", _ => true, 20,
+                    line =>
+                    {
+                        Log(line);
+                        if (line.StartsWith("  ")) Dispatcher.BeginInvoke(() => LoginState.Text = $"正在登录店铺 {Interlocked.Increment(ref done)}/{total} …");
+                    }, stop.Token, loginId: loginId));
+
+                vault.SaveCredential(result.AccountKey, loginId, dialog.RememberPassword ? dialog.CapturedPassword : "");
+                relogin?.Invalidate(result.AccountKey);
+                vault.PruneEmptyAccounts();
+
+                var failed = result.Shops.Where(s => s.Status != "已登录").ToList();
+                LoginState.Text = $"完成：{result.Succeeded}/{result.Attempted} 家成功，用时 {result.Elapsed.TotalSeconds:N1} 秒" +
+                    (failed.Count == 0 ? "" : $"；失败 {failed.Count} 家：{string.Join("、", failed.Take(3).Select(s => s.ShopName))}");
+                PageState.Text = LoginState.Text;
+
+                shopRepo!.SyncFromVault(vault.Load());
+                var refreshedShops = result.Shops.Where(s => s.Status == "已登录").ToList();
+                foreach (var s in refreshedShops)
+                {
+                    if (!string.IsNullOrWhiteSpace(s.ShopName)) authoritativeDoudianNames[s.ShopId] = s.ShopName.Trim();
+                    shopRepo.SetAccount(s.ShopId, result.AccountKey);
+                    pages?.Close(s.ShopId);
+                }
+                ReloadShops();
+                var hadSessions = sessions != null;
+                StartSessions();
+                if (hadSessions && sessions != null)
+                {
+                    foreach (var s in refreshedShops)
+                        if (shopRows.FirstOrDefault(r => r.ShopId == s.ShopId) is { } row)
+                            await sessions.RestartAsync(ToRecord(row));
+                }
+                lock (inbox)
+                {
+                    foreach (var s in refreshedShops) inbox.ClearFlag(s.ShopId);
+                }
+                totalSucceededShops += result.Succeeded;
+                completedAccounts++;
+                RefreshAccounts();
+                Refresh();
+            }
+
+            if (queueTargets is { Count: > 1 } && completedAccounts > 0)
+            {
+                LoginState.Text = $"批量重登完成：共恢复 {completedAccounts}/{queueTargets.Count} 个子账号、{totalSucceededShops} 家店铺";
+                PageState.Text = LoginState.Text;
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -856,6 +1595,7 @@ public partial class MainWindow : Window
         {
             loggingIn = false;
             LoginButton.IsEnabled = true;
+            if (ReloginAllBtn != null) ReloginAllBtn.IsEnabled = true;
         }
     }
 
@@ -863,10 +1603,131 @@ public partial class MainWindow : Window
 
     private void LoadBackOffice()
     {
-        var items = new List<string> { "商家后台…" };
+        var items = new List<string> { "抖店后台" };
         items.AddRange(BackOfficeLinks.Load(settings!).Select(l => l.Name));
         BackOfficePicker.ItemsSource = items;
         BackOfficePicker.SelectedIndex = 0;
+    }
+
+    private async void ReloadPage_Click(object sender, RoutedEventArgs e)
+    {
+        pages?.ReloadCurrent();
+        if (pages?.Current is { } curShopId)
+            await RefreshSingleShopIdentityAsync(curShopId);
+    }
+
+    /// <summary>后台定时与启动后自动向抖店后台同步各子账号名下最新店铺名（每 30 分钟一轮，静默无感）。</summary>
+    private async Task SyncShopNamesLoopAsync()
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(2), stop.Token); } catch (OperationCanceledException) { return; }
+        while (!stop.IsCancellationRequested)
+        {
+            await SyncShopNamesFromDoudianAsync();
+            try { await Task.Delay(TimeSpan.FromMinutes(30), stop.Token); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private async Task SyncShopNamesFromDoudianAsync(string? onlyAccountKey = null)
+    {
+        if (common == null || shopRepo == null) return;
+        if (onlyAccountKey == null && Interlocked.CompareExchange(ref syncingShopNames, 1, 0) != 0) return;
+        try
+        {
+            var accountKeys = onlyAccountKey != null
+                ? [onlyAccountKey]
+                : vault.Load().Accounts.Select(a => a.Key).Where(k => !string.IsNullOrWhiteSpace(k)).Distinct(StringComparer.Ordinal).ToList();
+
+            var batch = new List<(string ShopId, string ShopName, string Agent)>();
+            foreach (var accKey in accountKeys)
+            {
+                if (stop.IsCancellationRequested) return;
+                var jar = vault.LoadAccount(accKey);
+                if (jar == null) continue;
+                var map = await FeigeCore.Login.ShopLoginClient.FetchShopNamesAsync(jar, common.UserAgent, stop.Token);
+                foreach (var (id, sName) in map)
+                {
+                    authoritativeDoudianNames[id] = sName;
+                    batch.Add((id, sName, ""));
+                }
+            }
+            if (batch.Count > 0)
+                ApplyExternalShopIdentities(batch, fromAuthoritativeDoudian: true);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Log($"后台同步店铺名异常：{ex.Message}"); }
+        finally
+        {
+            if (onlyAccountKey == null) Interlocked.Exchange(ref syncingShopNames, 0);
+        }
+    }
+
+    private async Task RefreshSingleShopIdentityAsync(string shopId)
+    {
+        try
+        {
+            var accKey = shopRows.FirstOrDefault(s => s.ShopId == shopId)?.AccountKey;
+            if (!string.IsNullOrWhiteSpace(accKey))
+                await SyncShopNamesFromDoudianAsync(onlyAccountKey: accKey);
+            if (sessions != null)
+            {
+                var idInfo = await sessions.FetchIdentityAsync(shopId, stop.Token);
+                if (idInfo is { } info)
+                    ApplyExternalShopIdentities([(shopId, info.ShopName, info.Agent)], fromAuthoritativeDoudian: false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Log($"刷新店铺名称失败（{shopId}）：{ex.Message}"); }
+    }
+
+    /// <summary>后台/工作线程统一写入最新店铺名与客服昵称；仅在实际发生变更时通知界面无闪烁刷新。</summary>
+    private void ApplyExternalShopIdentities(
+        IReadOnlyList<(string ShopId, string ShopName, string Agent)> updates, bool fromAuthoritativeDoudian)
+    {
+        if (shopRepo == null || updates.Count == 0) return;
+
+        var normalized = new List<(string ShopId, string? ShopName, string? Agent)>(updates.Count);
+        foreach (var (id, sName, ag) in updates)
+        {
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            var effectiveName = sName;
+            if (fromAuthoritativeDoudian && !string.IsNullOrWhiteSpace(sName))
+            {
+                authoritativeDoudianNames[id] = sName.Trim();
+            }
+            else if (!fromAuthoritativeDoudian && authoritativeDoudianNames.TryGetValue(id, out var authName))
+            {
+                // 若已从抖店后台 getallshop 拿到权威最新店名，防止飞鸽 currentuser 短暂缓存旧店名反向覆盖
+                effectiveName = authName;
+            }
+            normalized.Add((id, effectiveName, ag));
+        }
+        if (normalized.Count == 0) return;
+
+        var dbChanged = shopRepo.UpdateIdentities(normalized);
+        var vaultChanged = vault.UpdateShopIdentities(normalized);
+        if (dbChanged.Count == 0 && vaultChanged.Count == 0) return;
+
+        var changedSet = dbChanged.Concat(vaultChanged).ToHashSet(StringComparer.Ordinal);
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            ReloadShops();
+            foreach (var id in changedSet)
+            {
+                if (shopRows.FirstOrDefault(s => s.ShopId == id) is not { } row) continue;
+                Log($"店铺名称已自动同步更新：{row.ShopName}（{id}）");
+                pages?.UpdateShopName(id, row.ShopName);
+                recentChats.UpdateShopName(id, row.ShopName);
+                if (pages?.Current == id || openingShop == id)
+                {
+                    var baseTitle = string.IsNullOrEmpty(row.Agent) ? row.ShopName : $"{row.ShopName} · {row.Agent}";
+                    var curNick = recentChats.Current is { } cur && cur.ShopId == id && !string.IsNullOrEmpty(cur.BuyerNick)
+                        ? cur.BuyerNick : "";
+                    PageState.Text = curNick != "" ? $"{baseTitle} · {curNick}" : baseTitle;
+                }
+            }
+            UpdateBackChatUi();
+            Refresh();
+        });
     }
 
     private async void BackOffice_Selected(object sender, SelectionChangedEventArgs e)
@@ -972,43 +1833,126 @@ public partial class MainWindow : Window
 
     // ───────────── 自动更新 ─────────────
 
-    private async Task CheckUpdateAsync()
+    private bool checkingUpdate;
+    private long lastUpdateProbeTick = -120_000;
+    private string? dismissedUpdateVersion;
+
+    private UpdateService? EnsureUpdater()
     {
-        var manifest = settings!.Get("updateManifest", UpdateConfig.ManifestUrl);
-        if (string.IsNullOrWhiteSpace(manifest) || !Uri.TryCreate(manifest, UriKind.Absolute, out var url)) return;
-        updater ??= new UpdateService(new HttpClient { Timeout = TimeSpan.FromMinutes(10) }, url, UpdateConfig.AllowedHosts, version,
+        if (updater != null) return updater;
+        if (settings == null) return null;
+        var manifest = settings.Get("updateManifest", UpdateConfig.ManifestUrl);
+        if (string.IsNullOrWhiteSpace(manifest) || !Uri.TryCreate(manifest, UriKind.Absolute, out var url)) return null;
+        return updater = new UpdateService(DirectNet.CreateHttpClient(TimeSpan.FromMinutes(10)), url, UpdateConfig.AllowedHosts, version,
             Path.Combine(DataRoot, "updates"), Log);
-        while (!stop.IsCancellationRequested)
+    }
+
+    private async Task<ReleaseInfo?> ProbeUpdateOnceAsync(bool manual)
+    {
+        if (checkingUpdate || stop.IsCancellationRequested) return pendingRelease;
+        var svc = EnsureUpdater();
+        if (svc == null) return null;
+
+        checkingUpdate = true;
+        lastUpdateProbeTick = Environment.TickCount64;
+        try
         {
-            pendingRelease = null;
+            ReleaseInfo? found = null;
             // 先查发布中心（按软件账号和产品返回，管理员在「在线更新」上传）；查不到或出错再查 COS 的 version.json
             if (licenseSession != null)
             {
                 if (licenseSession.AccessExpiresAt <= DateTimeOffset.Now.AddMinutes(1)) await EnsureLicenseAsync(interactive: false);
                 if (licenseSession != null)
-                    pendingRelease = await updater.CheckReleaseCenterAsync(new Uri(LicenseCenter), licenseSession.AccessToken, LicenseProduct, stop.Token);
+                    found = await svc.CheckReleaseCenterAsync(new Uri(LicenseCenter), licenseSession.AccessToken, LicenseProduct, stop.Token);
             }
-            pendingRelease ??= await updater.CheckAsync(stop.Token);
-            if (pendingRelease != null)
+            found ??= await svc.CheckAsync(stop.Token);
+            pendingRelease = found;
+
+            if (found != null)
             {
-                UpdateText.Text = $"有新版本 {pendingRelease.Version}：{pendingRelease.ReleaseNotes}";
-                UpdateLater.Visibility = pendingRelease.Required ? Visibility.Collapsed : Visibility.Visible;
-                UpdateBar.Visibility = Visibility.Visible;
-                return;
+                if (manual || found.Required || found.Version != dismissedUpdateVersion)
+                {
+                    if (manual) dismissedUpdateVersion = null;
+                    UpdateText.Text = $"有新版本 {found.Version}：{found.ReleaseNotes}";
+                    UpdateLater.Visibility = found.Required ? Visibility.Collapsed : Visibility.Visible;
+                    UpdateBar.Visibility = Visibility.Visible;
+                }
+                if (UpdateCheckStatus != null)
+                {
+                    UpdateCheckStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
+                    UpdateCheckStatus.Text = $"发现新版本 v{found.Version}";
+                }
             }
-            try { await Task.Delay(TimeSpan.FromHours(6), stop.Token); } catch (OperationCanceledException) { return; }
+            else if (manual && UpdateCheckStatus != null)
+            {
+                UpdateCheckStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
+                UpdateCheckStatus.Text = $"当前已是最新版本（{DateTime.Now:HH:mm}）";
+            }
+            return found;
+        }
+        finally
+        {
+            checkingUpdate = false;
         }
     }
 
-    private void UpdateLater_Click(object sender, RoutedEventArgs e) => UpdateBar.Visibility = Visibility.Collapsed;
-
-    private async void UpdateNow_Click(object sender, RoutedEventArgs e)
+    private async Task CheckUpdateAsync()
     {
-        if (pendingRelease == null || updater == null) return;
+        while (!stop.IsCancellationRequested)
+        {
+            await ProbeUpdateOnceAsync(manual: false);
+            // 每 15 分钟后台自动巡检一次，无需重启软件即可弹出新版升级条
+            try { await Task.Delay(TimeSpan.FromMinutes(15), stop.Token); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (checkingUpdate || UpdateNow.IsEnabled == false) return;
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = "检查中…";
+        UpdateCheckStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x66, 0x70, 0x85));
+        UpdateCheckStatus.Text = "正在检查更新…";
+        try
+        {
+            var found = await ProbeUpdateOnceAsync(manual: true);
+            if (found != null)
+            {
+                var msg = $"发现新版本 v{found.Version}：\n{found.ReleaseNotes}\n\n是否立即下载并安装更新？";
+                if (MessageBox.Show(this, msg, "发现新版本", MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes)
+                {
+                    await DownloadAndInstallUpdateAsync();
+                }
+            }
+        }
+        finally
+        {
+            CheckUpdateBtn.Content = "检查更新";
+            CheckUpdateBtn.IsEnabled = true;
+        }
+    }
+
+    private void UpdateLater_Click(object sender, RoutedEventArgs e)
+    {
+        dismissedUpdateVersion = pendingRelease?.Version;
+        UpdateBar.Visibility = Visibility.Collapsed;
+    }
+
+    private async void UpdateNow_Click(object sender, RoutedEventArgs e) => await DownloadAndInstallUpdateAsync();
+
+    private async Task DownloadAndInstallUpdateAsync()
+    {
+        if (pendingRelease == null || updater == null || !UpdateNow.IsEnabled) return;
+        UpdateBar.Visibility = Visibility.Visible;
         UpdateNow.IsEnabled = false;
         try
         {
-            var progress = new Progress<double>(p => UpdateText.Text = $"正在下载 {pendingRelease.Version}… {p:P0}");
+            var progress = new Progress<double>(p =>
+            {
+                var txt = $"正在下载 {pendingRelease.Version}… {p:P0}";
+                UpdateText.Text = txt;
+                if (UpdateCheckStatus != null) UpdateCheckStatus.Text = txt;
+            });
             var path = await updater.DownloadAsync(pendingRelease, progress, stop.Token);
             Log($"更新包已下载并校验：{pendingRelease.Version}");
             UpdateService.LaunchInstaller(path);
@@ -1018,6 +1962,7 @@ public partial class MainWindow : Window
         {
             Log($"更新失败：{ex.Message}");
             UpdateText.Text = $"更新失败（{ex.Message}），稍后会再检查";
+            if (UpdateCheckStatus != null) UpdateCheckStatus.Text = $"下载更新失败：{ex.Message}";
             UpdateNow.IsEnabled = true;
         }
     }

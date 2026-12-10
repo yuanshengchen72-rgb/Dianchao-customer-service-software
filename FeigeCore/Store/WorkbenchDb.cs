@@ -194,5 +194,15 @@ public sealed class WorkbenchDb : IDisposable
         return v is DBNull ? null : v;
     }
 
+    public void RunInTransaction(Action<SqliteTransaction> work)
+    {
+        lock (Gate)
+        {
+            using var tx = Connection.BeginTransaction();
+            work(tx);
+            tx.Commit();
+        }
+    }
+
     public void Dispose() => Connection.Dispose();
 }

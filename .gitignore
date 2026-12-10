@@ -11,3 +11,6 @@ Ghidra/
 PushPilot/bin/
 PushPilot/obj/
 tools/publish.config.local.json
+__pycache__/
+*.pyc
+.claude/

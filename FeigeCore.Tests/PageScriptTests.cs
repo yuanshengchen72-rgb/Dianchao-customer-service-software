@@ -18,6 +18,16 @@ public class PageScriptTests
     }
 
     [Fact]
+    public void BuildCallArgsSerializesMixedPrimitives()
+    {
+        var call = PageScript.BuildCallArgs("(async (n, skip) => n)", "新钱男装", true);
+        var argsJson = "[" + call[("((async (n, skip) => n))(".Length)..^1] + "]";
+        using var doc = JsonDocument.Parse(argsJson);
+        Assert.Equal("新钱男装", doc.RootElement[0].GetString());
+        Assert.True(doc.RootElement[1].GetBoolean());
+    }
+
+    [Fact]
     public void ParseResultReadsOkAndMessage()
     {
         var reply = """{"result":{"type":"string","value":"{\"ok\":false,\"msg\":\"没找到输入框\"}"}}""";

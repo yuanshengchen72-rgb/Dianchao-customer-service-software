@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using FeigeCore.Security;
 
 namespace FeigeCore.Robot;
 
@@ -8,7 +9,7 @@ namespace FeigeCore.Robot;
 /// </summary>
 public static class RobotClient
 {
-    private const string Base = "https://pigeon.jinritemai.com/backstage/intelligence_robot";
+    private static string Base => SecretVault.Get("feige_robot_base");
     private const string Query = "?biz_type=4&PIGEON_BIZ_TYPE=2&_pms=1";
     public static readonly string[] DefaultScenes = ["PreSale", "AfterSale"];
 

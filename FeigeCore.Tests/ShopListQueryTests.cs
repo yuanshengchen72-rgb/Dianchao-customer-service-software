@@ -31,11 +31,12 @@ public class ShopListQueryTests
         Shops.ToDictionary(s => s.ShopId, _ => ShopConnState.Online);
 
     [Fact]
-    public void WaitingViewShowsOnlyWaitingShopsOldestFirst()
+    public void WaitingViewShowsWaitingAndMaybeMissedShops()
     {
         var inbox = InboxWith(("3", 50), ("1", 10));
+        inbox.Apply(new ShopStatusEvent("4", "LEMO手袋箱包店", "小贰", ShopConnState.Online, "", true, T0));
         var ids = ShopListQuery.Filter(Shops, NavView.Waiting, "", null, AllOnline, inbox).Select(s => s.ShopId);
-        Assert.Equal(["1", "3"], ids);
+        Assert.Equal(["1", "3", "4"], ids);
     }
 
     [Fact]

@@ -73,4 +73,25 @@ public class AgentStatusClientTests
             """).RootElement;
         Assert.Equal("7440677907888528931", AgentStatusClient.AgentIdOf(user));
     }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, """{"code":10005,"msg":"未登录"}""")]
+    [InlineData(HttpStatusCode.OK, """{"code":10008,"msg":"登录过期"}""")]
+    [InlineData(HttpStatusCode.Unauthorized, "Unauthorized")]
+    [InlineData(HttpStatusCode.OK, "<html><body>请重新登录 passport.jinritemai.com</body></html>")]
+    public async Task GetThrowsLoginExpiredWhenAuthInvalid(HttpStatusCode status, string body)
+    {
+        var http = new HttpClient(new Stub((_, _) => new HttpResponseMessage(status) { Content = new StringContent(body) }));
+        await Assert.ThrowsAsync<LoginExpiredException>(() => AgentStatusClient.GetAsync(http, "222", "小贰", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task GetReturnsNullOnTransientGatewayHtml()
+    {
+        var http = new HttpClient(new Stub((_, _) => new HttpResponseMessage(HttpStatusCode.BadGateway)
+        {
+            Content = new StringContent("<html><body>502 Bad Gateway</body></html>"),
+        }));
+        Assert.Null(await AgentStatusClient.GetAsync(http, "222", "小贰", CancellationToken.None));
+    }
 }

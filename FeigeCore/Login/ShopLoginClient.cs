@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using FeigeCore.Security;
 
 namespace FeigeCore.Login;
 
@@ -20,21 +21,17 @@ public sealed class ShopLoginException(string message, bool accountExpired = fal
 /// </summary>
 public static class ShopLoginClient
 {
-    private const string Origin = "https://fxg.jinritemai.com";
+    private static string Origin => SecretVault.Get("doudian_origin");
     private static readonly string[] Business = ["PHPSESSID", "PHPSESSID_SS", "ecom_us_lt", "ecom_us_lt_ss", "ucas_c0", "ucas_c0_ss"];
     private static readonly HashSet<string> SsoHosts = ["fxg-sso.jinritemai.com", "doudian-sso.jinritemai.com"];
 
     private static HttpClient Http(CookieContainer jar, string userAgent)
     {
-        var http = new HttpClient(new SocketsHttpHandler
-        {
-            CookieContainer = jar,
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.All,
-        }) { Timeout = TimeSpan.FromSeconds(20) };
+        var origin = Origin;
+        var http = new HttpClient(DirectNet.CreateHandler(jar, allowAutoRedirect: false)) { Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(userAgent);
-        http.DefaultRequestHeaders.Add("Origin", Origin);
-        http.DefaultRequestHeaders.Referrer = new Uri(Origin + "/");
+        http.DefaultRequestHeaders.Add("Origin", origin);
+        http.DefaultRequestHeaders.Referrer = new Uri(origin + "/");
         return http;
     }
 
@@ -69,23 +66,24 @@ public static class ShopLoginClient
 
     public static async Task<AccountProbe> ProbeAsync(CookieContainer account, string userAgent, CancellationToken ct)
     {
+        var origin = Origin;
         using var http = Http(account, userAgent);
-        var dir = await BusinessGetAsync(http, Origin + "/byteshop/loginv2/getallshop?loginSourceV2=doudian_pc", ct);
+        var dir = await BusinessGetAsync(http, origin + SecretVault.Get("doudian_getallshop"), ct);
         var shops = new List<ShopEntry>();
         foreach (var row in dir.GetProperty("data").EnumerateArray())
             shops.Add(new(Str(row, "id"), Str(row, "shop_name"), Str(row, "subject_id"), Str(row, "member_id"), Flag(row, "can_login")));
 
-        var mode = (await BusinessGetAsync(http, Origin + "/ecomauth/loginv1/sso_mode?login_source=doudian_pc_web&bus_type=1&entry_source=0", ct))
+        var mode = (await BusinessGetAsync(http, origin + SecretVault.Get("doudian_sso_mode"), ct))
             .GetProperty("data");
         var hosts = mode.GetProperty("sso_host").EnumerateArray().Select(h => h.GetString() ?? "").ToList();
         if (hosts.Count == 0 || hosts.Any(h => !SsoHosts.Contains(h))) throw new ShopLoginException("sso_mode 返回未知主机");
 
         var authed = new List<string>();
         var sec = "";
+        var checkPath = SecretVault.Get("doudian_check_login");
         foreach (var host in hosts)
         {
-            using var res = await http.GetAsync($"https://{host}/passport/sso/aff/check_login/?aid=4272&language=zh" +
-                "&account_sdk_source=sso&subject_aid=4966&service=&need_ticket=false", ct);
+            using var res = await http.GetAsync($"https://{host}{checkPath}", ct);
             var c = await JsonAsync(res, ct);
             if (Str(c, "error_code") != "0") continue;
             var s = Str(c, "sec_user_id");
@@ -97,6 +95,32 @@ public static class ShopLoginClient
         }
         if (authed.Count == 0) throw new ShopLoginException("子账号登录已失效，请重新登录", accountExpired: true);
         return new AccountProbe(sec, authed, shops);
+    }
+
+    /// <summary>只读拉取子账号名下全部店铺在抖店后台的最新店铺名（单次轻量 GET，失败或过期静默返回空字典）。</summary>
+    public static async Task<Dictionary<string, string>> FetchShopNamesAsync(CookieContainer account, string userAgent, CancellationToken ct)
+    {
+        try
+        {
+            var origin = Origin;
+            using var http = Http(account, userAgent);
+            using var res = await http.GetAsync(origin + SecretVault.Get("doudian_getallshop"), ct);
+            var root = await JsonAsync(res, ct);
+            if (Str(root, "code") != "0" || !root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                return [];
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var row in data.EnumerateArray())
+            {
+                var id = Str(row, "id");
+                var name = Str(row, "shop_name").Trim();
+                if (id != "" && name != "" && name != id) map[id] = name;
+            }
+            return map;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return [];
+        }
     }
 
     private static string XorHex(string v)
@@ -131,12 +155,13 @@ public static class ShopLoginClient
         {
             var jar = Clone(account);
             using var http = Http(jar, userAgent);
+            var origin = Origin;
             var form = new Dictionary<string, string>
             {
-                ["aid"] = "4272", ["mix_mode"] = "1", ["service"] = Origin,
+                ["aid"] = "4272", ["mix_mode"] = "1", ["service"] = origin,
                 ["login_subject_uid"] = XorHex(shop.SubjectId), ["user_identity_id"] = XorHex(shop.MemberId),
             };
-            var url = new Uri($"https://{host}/aff/subject/login?subject_aid=4966");
+            var url = new Uri($"https://{host}{SecretVault.Get("doudian_subject_login")}");
             var res = await http.PostAsync(url, new FormUrlEncodedContent(form), ct);
             if ((int)res.StatusCode is 307 or 308 && res.Headers.Location is { } loc)
             {
@@ -158,14 +183,14 @@ public static class ShopLoginClient
             }
 
             Drop(jar, Business);
-            using (var callback = await http.GetAsync(Origin + "/passport/sso/aff/login/callback/?next=" + Uri.EscapeDataString(Origin) +
+            using (var callback = await http.GetAsync(origin + SecretVault.Get("doudian_callback") + Uri.EscapeDataString(origin) +
                        "&ticket=" + Uri.EscapeDataString(ticket) + "&aid=4272&subject_aid=4966&appid=1", ct))
             {
                 if ((int)callback.StatusCode >= 400) throw new ShopLoginException($"login/callback HTTP {(int)callback.StatusCode}");
             }
-            await BusinessGetAsync(http, Origin + $"/byteshop/loginv2/chooseshop?subject_aid=4966&subject_id={Uri.EscapeDataString(shop.SubjectId)}" +
+            await BusinessGetAsync(http, origin + SecretVault.Get("doudian_chooseshop") + Uri.EscapeDataString(shop.SubjectId) +
                 $"&member_id={Uri.EscapeDataString(shop.MemberId)}&loginSourceV2=doudian_pc&appid=1", ct);
-            var identity = (await BusinessGetAsync(http, Origin + "/common/index/index?appid=1", ct)).GetProperty("data");
+            var identity = (await BusinessGetAsync(http, origin + SecretVault.Get("doudian_index_check"), ct)).GetProperty("data");
             if (Str(identity, "id") != shop.ShopId) throw new ShopLoginException($"登录后店铺不符（得到 {Str(identity, "id")}）");
             // 旧店的飞鸽标识不能带过去
             Drop(jar, ["PIGEON_CID", "SHOP_ID"]);

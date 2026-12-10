@@ -1,0 +1,57 @@
+<?xml version='1.0'?>
+<Obfuscator>
+  <Var name="InPath" value="{IN_PATH}" />
+  <Var name="OutPath" value="{OUT_PATH}" />
+  <Var name="KeepPublicApi" value="false" />
+  <Var name="HidePrivateApi" value="true" />
+  <Var name="RenameProperties" value="false" />
+  <Var name="RenameEvents" value="false" />
+  <Var name="RenameFields" value="true" />
+  <Var name="HideStrings" value="true" />
+  <Var name="OptimizeMethods" value="true" />
+  <Var name="SuppressIldasm" value="true" />
+  <Var name="UseUnicodeNames" value="false" />
+
+  <AssemblySearchPath path="{IN_PATH}" />
+
+  <Module file="$(InPath)\FeigeCore.dll">
+    <!-- 保留枚举类型与常量名（用于数据库 Who 列与界面状态切换） -->
+    <SkipType name="FeigeCore.Inbox.NavView" skipFields="true" />
+    <SkipType name="FeigeCore.Protocol.SenderKind" skipFields="true" />
+    <SkipType name="FeigeCore.Protocol.ShopConnState" skipFields="true" />
+    <SkipType name="FeigeCore.Sessions.AgentStatus" skipFields="true" />
+    <SkipType name="FeigeCore.Licensing.LicenseFailure" skipFields="true" />
+    <SkipType name="FeigeCore.Licensing.LicenseDecision" skipFields="true" />
+    <SkipType name="FeigeCore.AiReply.LocalRuleKind" skipFields="true" />
+    <SkipType name="FeigeCore.AiReply.AiGuardAction" skipFields="true" />
+    <!-- 保留匿名 JSON 请求对象与持久化/网络反序列化记录类的构造签名，确保老数据库与接口 100% 兼容 -->
+    <SkipType name="*AnonymousType*" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.AiReply.AiReplySettings" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.AiReply.ShopAiProfile" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.AiReply.KeywordRule" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.BreakReply.BreakReplySettings" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.BreakReply.BreakPeriod" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Licensing.LicenseSession" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Licensing.StoredLicense" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Sessions.CommonConfig" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Updates.ReleaseInfo" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Shortcuts.BackOfficeLink" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Vault.VaultIndex" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Vault.AccountRecord" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Vault.ShopRecord" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Vault.StoredCookie" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeCore.Vault.SavedAccountCredential" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipNamespace name="FeigeCore.Store" />
+  </Module>
+
+  <Module file="$(InPath)\飞鸽多店工作台.dll">
+    <!-- 保留 WPF BAML 入口窗口与数据绑定 ViewModel，其余调度器、页面池、配置窗与内部字符串全部混淆隐藏 -->
+    <SkipType name="*AnonymousType*" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="FeigeWorkbench.App" skipProperties="true" skipMethods="true" skipFields="true" skipEvents="true" />
+    <SkipType name="FeigeWorkbench.MainWindow" skipProperties="true" skipMethods="true" skipFields="true" skipEvents="true" />
+    <SkipNamespace name="FeigeWorkbench.ViewModels" />
+    <SkipType name="*RuleRowVm*" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="*ShopOption*" skipProperties="true" skipMethods="true" skipFields="true" />
+    <SkipType name="*Link*" skipProperties="true" skipMethods="true" skipFields="true" />
+  </Module>
+</Obfuscator>

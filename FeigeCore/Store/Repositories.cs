@@ -53,6 +53,49 @@ public sealed class ShopRepository(WorkbenchDb db)
     public void SetGroup(string shopId, long? groupId) { lock (db.Gate) db.Exec("UPDATE shops SET group_id=$g WHERE shop_id=$id", null, ("$g", groupId), ("$id", shopId)); }
     public void SetNote(string shopId, string note) { lock (db.Gate) db.Exec("UPDATE shops SET note=$n WHERE shop_id=$id", null, ("$n", note), ("$id", shopId)); }
     public void SetAccount(string shopId, string accountKey) { lock (db.Gate) db.Exec("UPDATE shops SET account_key=$a WHERE shop_id=$id", null, ("$a", accountKey), ("$id", shopId)); }
+
+    /// <summary>按需更新已有店铺的最新店铺名与客服昵称（保留分组、备注与排序；仅返回实际发生变更的 ShopId 列表）。</summary>
+    public IReadOnlyList<string> UpdateIdentities(IEnumerable<(string ShopId, string? ShopName, string? Agent)> updates)
+    {
+        var list = updates.Where(u => !string.IsNullOrWhiteSpace(u.ShopId)).ToList();
+        if (list.Count == 0) return [];
+
+        var changed = new List<string>();
+        lock (db.Gate)
+        {
+            var current = new Dictionary<string, (string Name, string Agent)>(StringComparer.Ordinal);
+            using (var cmd = db.Command("SELECT shop_id, shop_name, agent FROM shops", null))
+            using (var r = cmd.ExecuteReader())
+            {
+                while (r.Read())
+                    current[r.GetString(0)] = (r.GetString(1), r.GetString(2));
+            }
+
+            List<(string Id, string Name, string Agent)>? pending = null;
+            foreach (var (id, rawName, rawAgent) in list)
+            {
+                if (!current.TryGetValue(id, out var cur)) continue;
+                var nextName = !string.IsNullOrWhiteSpace(rawName) && rawName.Trim() != id ? rawName.Trim() : cur.Name;
+                var nextAgent = !string.IsNullOrWhiteSpace(rawAgent) ? rawAgent.Trim() : cur.Agent;
+                if (nextName == cur.Name && nextAgent == cur.Agent) continue;
+
+                current[id] = (nextName, nextAgent);
+                pending ??= [];
+                pending.Add((id, nextName, nextAgent));
+                changed.Add(id);
+            }
+
+            if (pending is { Count: > 0 })
+            {
+                using var tx = db.Connection.BeginTransaction();
+                foreach (var p in pending)
+                    db.Exec("UPDATE shops SET shop_name=$name, agent=$agent WHERE shop_id=$id", tx,
+                        ("$name", p.Name), ("$agent", p.Agent), ("$id", p.Id));
+                tx.Commit();
+            }
+        }
+        return changed.Distinct(StringComparer.Ordinal).ToList();
+    }
 }
 
 public sealed class GroupRepository(WorkbenchDb db)
@@ -95,6 +138,7 @@ public sealed class GroupRepository(WorkbenchDb db)
 
 public sealed class ConversationRepository(WorkbenchDb db)
 {
+    internal WorkbenchDb Db => db;
     private const string Columns = "shop_id, conv_id, buyer_nick, last_text, last_at, waiting_since, unreplied, ticket, flag";
 
     public void Upsert(ConversationRow c, SqliteTransaction? tx = null)

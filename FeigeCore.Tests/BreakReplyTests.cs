@@ -100,6 +100,13 @@ public class BreakReplyPolicyTests
     }
 
     [Fact]
+    public void RecognisesMultilineOwnReplyAcrossCrlfAndLf()
+    {
+        var s = On with { Text = "您好亲\r\n客服休息中\r\n稍后回复您" };
+        Assert.True(BreakReplyPolicy.IsOwnReply(s, Msg(SenderKind.HumanAgent, text: "您好亲\n客服休息中\n稍后回复您")));
+    }
+
+    [Fact]
     public void ReclassifyTurnsOwnReplyIntoAutomatic()
     {
         var m = Msg(SenderKind.HumanAgent, text: On.Text);

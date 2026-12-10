@@ -30,7 +30,7 @@ public sealed class UpdateServiceTests : IDisposable
     private UpdateService Svc(string manifest, byte[]? payload = null, bool breakDownload = false) =>
         new(new HttpClient(new Stub(req =>
         {
-            if (req.RequestUri == Manifest) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) };
+            if (req.RequestUri?.AbsolutePath == Manifest.AbsolutePath) return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(manifest) };
             if (breakDownload) throw new HttpRequestException("connection reset");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload ?? Payload) };
         })), Manifest, ["updates.example.com"], "1.0.0", dir, logs.Add);

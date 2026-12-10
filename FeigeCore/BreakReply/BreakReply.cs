@@ -66,6 +66,24 @@ public static partial class BreakSchedule
         }
         return null;
     }
+
+    /// <summary>返回当前命中的休息时间段（如 12:00-14:00），不在休息时段返回 null。</summary>
+    public static BreakPeriod? CurrentPeriod(IReadOnlyList<BreakPeriod> periods, DateTimeOffset now)
+    {
+        var t = TimeOnly.FromTimeSpan(now.TimeOfDay);
+        foreach (var p in periods)
+        {
+            if (p.Start < p.End)
+            {
+                if (t >= p.Start && t < p.End) return p;
+            }
+            else if (t >= p.Start || t < p.End)
+            {
+                return p;
+            }
+        }
+        return null;
+    }
 }
 
 /// <summary>
@@ -87,15 +105,25 @@ public sealed class BreakReplyPolicy
         return error == null ? BreakSchedule.CurrentStart(periods, now) : null;
     }
 
-    /// <summary>页面代发的消息推送回来时和真人回复一样；正文与回复内容一致的视为自己发的。</summary>
-    public static bool IsOwnReply(BreakReplySettings s, ChatMessageEvent m)
+    public static string NormalizeText(string value) =>
+        value.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+
+    /// <summary>比对推送回来的消息预览是否与某段自动回复正文一致（兼容多行换行差异、200 字截断及单表情如 [微笑] → [表情]）。</summary>
+    public static bool MatchesReplyText(string replyText, string previewText)
     {
-        if (m.Sender != SenderKind.HumanAgent) return false;
-        var text = s.Text.Trim();
-        var preview = m.Preview.Trim();
+        var text = NormalizeText(replyText);
+        var preview = NormalizeText(previewText);
         if (text == "" || preview == "") return false;
-        return preview == text || (preview.Length >= 50 && text.StartsWith(preview, StringComparison.Ordinal));
+        if (preview == text || (preview.Length >= 50 && text.StartsWith(preview, StringComparison.Ordinal)))
+            return true;
+        if (preview == "[表情]" && text.Length is >= 3 and <= 8 && text[0] == '[' && text[^1] == ']' && !text.AsSpan(1, text.Length - 2).Contains('['))
+            return true;
+        return false;
     }
+
+    /// <summary>页面代发的消息推送回来时和真人回复一样；正文与回复内容一致的视为自己发的。</summary>
+    public static bool IsOwnReply(BreakReplySettings s, ChatMessageEvent m) =>
+        m.Sender == SenderKind.HumanAgent && MatchesReplyText(s.Text, m.Preview);
 
     /// <summary>自己发的自动回复改为 Automatic：不清除买家的等待状态。</summary>
     public static ChatMessageEvent Reclassify(BreakReplySettings s, ChatMessageEvent m) =>

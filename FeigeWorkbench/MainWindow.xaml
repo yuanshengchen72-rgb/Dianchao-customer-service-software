@@ -3,30 +3,29 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="电潮抖店客服平台" Icon="Assets/app.ico" Width="1500" Height="920" MinWidth="1080" MinHeight="620"
     FontFamily="Microsoft YaHei UI" Background="{StaticResource Canvas}" WindowStartupLocation="CenterScreen"
-    TextOptions.TextFormattingMode="Display">
+    TextOptions.TextFormattingMode="Display" PreviewKeyDown="Window_PreviewKeyDown">
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="72"/>
-      <ColumnDefinition Width="320"/>
+      <ColumnDefinition Width="68"/>
+      <ColumnDefinition Width="308"/>
       <ColumnDefinition Width="*"/>
       <ColumnDefinition Width="Auto"/>
     </Grid.ColumnDefinitions>
-    <!-- 预热用的隐藏浏览器控件 -->
     <Grid x:Name="WarmHost" Width="1" Height="1" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
 
-    <!-- 竖条导航 -->
+    <!-- 左侧深色导航栏 -->
     <DockPanel Background="{StaticResource Rail}">
-      <Image DockPanel.Dock="Top" Source="Assets/logo.png" Width="38" Height="38" Margin="0,14,0,12" ToolTip="电潮抖店客服平台"
+      <Image DockPanel.Dock="Top" Source="Assets/logo.png" Width="36" Height="36" Margin="0,16,0,14" ToolTip="电潮抖店客服平台"
           RenderOptions.BitmapScalingMode="HighQuality"/>
-      <RadioButton x:Name="NavSettings" DockPanel.Dock="Bottom" Margin="0,0,0,8" Style="{StaticResource RailButton}" GroupName="Nav" Checked="Nav_Checked" Tag="Settings">
+      <RadioButton x:Name="NavSettings" DockPanel.Dock="Bottom" Margin="0,0,0,10" Style="{StaticResource RailButton}" GroupName="Nav" Checked="Nav_Checked" Tag="Settings">
         <StackPanel><TextBlock Text="&#xE713;" Style="{StaticResource RailIcon}"/><TextBlock Text="设置" Style="{StaticResource RailLabel}"/></StackPanel>
       </RadioButton>
       <StackPanel>
         <RadioButton x:Name="NavWaiting" Style="{StaticResource RailButton}" GroupName="Nav" IsChecked="True" Checked="Nav_Checked" Tag="Waiting">
           <Grid>
             <StackPanel><TextBlock Text="&#xE8BD;" Style="{StaticResource RailIcon}"/><TextBlock Text="有消息" Style="{StaticResource RailLabel}"/></StackPanel>
-            <Border x:Name="WaitingBadge" Background="{StaticResource Alert}" CornerRadius="8" MinWidth="16" Height="16" Padding="4,0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-12,0" Visibility="Collapsed">
-              <TextBlock x:Name="WaitingBadgeText" Foreground="White" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Border x:Name="WaitingBadge" Background="{StaticResource Alert}" CornerRadius="8" MinWidth="16" Height="16" Padding="4,0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-11,0" Visibility="Collapsed">
+              <TextBlock x:Name="WaitingBadgeText" Foreground="White" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
           </Grid>
         </RadioButton>
@@ -39,245 +38,359 @@
         <RadioButton x:Name="NavOffline" Style="{StaticResource RailButton}" GroupName="Nav" Checked="Nav_Checked" Tag="Offline">
           <Grid>
             <StackPanel><TextBlock Text="&#xE7BA;" Style="{StaticResource RailIcon}"/><TextBlock Text="掉线" Style="{StaticResource RailLabel}"/></StackPanel>
-            <Border x:Name="OfflineBadge" Background="#E39A12" CornerRadius="8" MinWidth="16" Height="16" Padding="4,0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-12,0" Visibility="Collapsed">
-              <TextBlock x:Name="OfflineBadgeText" Foreground="White" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Border x:Name="OfflineBadge" Background="#F59E0B" CornerRadius="8" MinWidth="16" Height="16" Padding="4,0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-11,0" Visibility="Collapsed">
+              <TextBlock x:Name="OfflineBadgeText" Foreground="White" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
           </Grid>
         </RadioButton>
       </StackPanel>
     </DockPanel>
 
-    <!-- 店铺列表 -->
-    <DockPanel Grid.Column="1" Background="{StaticResource Panel}">
-      <Border DockPanel.Dock="Top" Padding="14,14,14,10" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
-        <StackPanel>
-          <TextBlock x:Name="ListTitle" Text="有消息的店铺" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-          <TextBlock x:Name="OnlineState" Margin="0,3,0,0" Foreground="{StaticResource Muted}" FontSize="12" Text="正在启动…" TextTrimming="CharacterEllipsis"/>
-          <DockPanel Margin="0,10,0,0">
-            <Button x:Name="StatusButton" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,5" Click="StatusButton_Click"
-                ToolTip="对所选（Ctrl/Shift 多选）或当前列表的店铺：批量设为 在线 / 小休 / 离线，或批量退出">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="批量操作"/>
-                <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="10" Margin="5,1,0,0" VerticalAlignment="Center"/>
-              </StackPanel>
-            </Button>
-            <TextBox x:Name="SearchBox" Style="{StaticResource SearchBox}" Tag="搜索店铺或备注" MinHeight="30" TextChanged="Search_Changed" ToolTip="按店铺名或备注搜索"/>
-          </DockPanel>
-          <DockPanel x:Name="GroupBar" Margin="0,8,0,0" Visibility="Collapsed">
-            <Button DockPanel.Dock="Right" Content="管理分组" Margin="6,0,0,0" Padding="10,5" Click="ManageGroups_Click"/>
-            <ComboBox x:Name="GroupPicker" DisplayMemberPath="Name" SelectionChanged="GroupPicker_Changed"/>
-          </DockPanel>
-        </StackPanel>
-      </Border>
-      <Border DockPanel.Dock="Bottom" Padding="14,7" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
-        <TextBlock x:Name="ResourceState" Foreground="#8597A5" FontSize="11" TextWrapping="Wrap"/>
-      </Border>
-      <Grid>
-        <TextBlock x:Name="EmptyHint" Margin="24" TextWrapping="Wrap" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
-        <ListBox x:Name="ShopList" SelectionMode="Extended" BorderThickness="0" HorizontalContentAlignment="Stretch" Background="Transparent"
-            ItemContainerStyle="{StaticResource ShopItem}"
-            VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-            ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="ShopList_SelectionChanged"
-            ContextMenuOpening="ShopList_ContextMenuOpening">
-          <ListBox.ContextMenu>
-            <ContextMenu x:Name="RowMenu">
-              <MenuItem Header="标记已处理" Click="MarkHandled_Click"/>
-              <MenuItem Header="客服状态">
-                <MenuItem Header="在线" Tag="Online" Click="RowStatus_Click"/>
-                <MenuItem Header="小休" Tag="Rest" Click="RowStatus_Click"/>
-                <MenuItem Header="离线" Tag="Offline" Click="RowStatus_Click"/>
-              </MenuItem>
-              <MenuItem x:Name="GroupMenu" Header="设置分组"/>
-              <MenuItem Header="备注…" Click="EditNote_Click"/>
-              <Separator/>
-              <MenuItem Header="重新登录" Click="Relogin_Click"/>
-              <MenuItem x:Name="LogoutMenu" Header="退出该店铺…" Click="LogoutShop_Click"/>
-              <MenuItem x:Name="BackOfficeMenu" Header="打开商家后台"/>
-            </ContextMenu>
-          </ListBox.ContextMenu>
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <Border Padding="12,10" BorderBrush="{StaticResource RowLine}" BorderThickness="0,0,0,1">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <!-- 头像：店名首字；右下角小圆点是连接状态 -->
-                  <Grid Width="36" Height="36" VerticalAlignment="Top" Margin="0,1,10,0">
-                    <Border CornerRadius="9">
-                      <Border.Background><SolidColorBrush Color="{Binding AvatarColor}"/></Border.Background>
-                      <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <Ellipse Width="11" Height="11" Stroke="White" StrokeThickness="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-3" ToolTip="{Binding StateText}">
-                      <Ellipse.Fill><SolidColorBrush Color="{Binding StateColor}"/></Ellipse.Fill>
-                    </Ellipse>
-                  </Grid>
-                  <StackPanel Grid.Column="1">
-                    <DockPanel>
-                      <TextBlock DockPanel.Dock="Right" Text="已加载" FontSize="10" Foreground="{StaticResource Good}" Margin="6,0,0,0" VerticalAlignment="Center"
-                          ToolTip="页面已在后台打开，点开不用等">
+    <!-- 店铺列表区 -->
+    <Border Grid.Column="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="14,14,14,12" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+          <StackPanel>
+            <DockPanel>
+              <TextBlock x:Name="OnlineState" DockPanel.Dock="Right" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Text="启动中…" MouseLeftButtonUp="OnlineState_Click"/>
+              <TextBlock x:Name="ListTitle" Text="有消息" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel Margin="0,10,0,0">
+              <Button x:Name="StatusButton" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,5" Click="StatusButton_Click" ToolTip="批量修改客服状态或退出店铺">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="批量"/>
+                  <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9.5" Margin="4,1,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+              <TextBox x:Name="SearchBox" Style="{StaticResource SearchBox}" Tag="搜索店铺或备注" MinHeight="32" TextChanged="Search_Changed"/>
+            </DockPanel>
+            <Border x:Name="ExpiredWarnBar" Margin="0,8,0,0" Padding="9,6" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Visibility="Collapsed">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="一键重登" Padding="8,2" MinHeight="24" FontSize="11.5" Margin="6,0,0,0" Click="ReloginExpired_Click"/>
+                <TextBlock Text="&#xE7BA;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="#DC2626" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBlock x:Name="ExpiredWarnText" Foreground="#991B1B" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+            </Border>
+            <Border x:Name="OfflineWarnBar" Margin="0,8,0,0" Padding="9,6" Background="#FFF7ED" BorderBrush="#FED7AA" BorderThickness="1" CornerRadius="6" Visibility="Collapsed">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="查看" Padding="8,2" MinHeight="24" FontSize="11.5" Margin="6,0,0,0" Click="ViewOffline_Click"/>
+                <TextBlock Text="&#xE7BA;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="#EA580C" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBlock x:Name="OfflineWarnText" Foreground="#9A3412" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+            </Border>
+            <Border x:Name="RestWarnBar" Margin="0,8,0,0" Padding="9,6" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="6" Visibility="Collapsed">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="设在线" Padding="8,2" MinHeight="24" FontSize="11.5" Margin="6,0,0,0" Click="RestOnline_Click"/>
+                <TextBlock Text="&#xE7BA;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="#B45309" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBlock x:Name="RestWarnText" Foreground="#92400E" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap" Cursor="Hand" MouseLeftButtonUp="RestWarn_Click"/>
+              </DockPanel>
+            </Border>
+            <Border x:Name="MissedWarnBar" Margin="0,8,0,0" Padding="9,6" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="6" Visibility="Collapsed">
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="清除提示" Padding="8,2" MinHeight="24" FontSize="11.5" Margin="6,0,0,0" Click="ClearMissedFlags_Click"
+                    ToolTip="仅清除“断线重连，请核对”提示，不会影响真正有未读数字的买家消息"/>
+                <TextBlock Text="&#xE7BA;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="#B45309" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBlock x:Name="MissedWarnText" Foreground="#92400E" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
+              </DockPanel>
+            </Border>
+            <DockPanel x:Name="GroupBar" Margin="0,8,0,0" Visibility="Collapsed">
+              <Button DockPanel.Dock="Right" Content="管理" Margin="6,0,0,0" Padding="10,5" Click="ManageGroups_Click"/>
+              <ComboBox x:Name="GroupPicker" DisplayMemberPath="Name" SelectionChanged="GroupPicker_Changed"/>
+            </DockPanel>
+          </StackPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Padding="14,7" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Background="#FAFBFD">
+          <TextBlock x:Name="ResourceState" Foreground="{StaticResource Subtle}" FontSize="11.5"/>
+        </Border>
+
+        <Grid>
+          <TextBlock x:Name="EmptyHint" Margin="24" TextWrapping="Wrap" Foreground="{StaticResource Subtle}" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"/>
+          <ListBox x:Name="ShopList" SelectionMode="Extended" BorderThickness="0" HorizontalContentAlignment="Stretch" Background="Transparent"
+              ItemContainerStyle="{StaticResource ShopItem}"
+              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+              ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="ShopList_SelectionChanged"
+              PreviewMouseLeftButtonDown="ShopList_PreviewMouseLeftButtonDown" MouseLeftButtonUp="ShopList_MouseLeftButtonUp"
+              ContextMenuOpening="ShopList_ContextMenuOpening">
+            <ListBox.ContextMenu>
+              <ContextMenu x:Name="RowMenu">
+                <MenuItem Header="标记已处理" Click="MarkHandled_Click"/>
+                <MenuItem Header="客服状态">
+                  <MenuItem Header="在线" Tag="Online" Click="RowStatus_Click"/>
+                  <MenuItem Header="小休" Tag="Rest" Click="RowStatus_Click"/>
+                  <MenuItem Header="离线" Tag="Offline" Click="RowStatus_Click"/>
+                </MenuItem>
+                <MenuItem x:Name="GroupMenu" Header="设置分组"/>
+                <MenuItem Header="备注…" Click="EditNote_Click"/>
+                <Separator/>
+                <MenuItem Header="重新登录" Click="Relogin_Click"/>
+                <MenuItem x:Name="LogoutMenu" Header="退出店铺…" Click="LogoutShop_Click"/>
+                <MenuItem x:Name="BackOfficeMenu" Header="打开商家后台"/>
+              </ContextMenu>
+            </ListBox.ContextMenu>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Border Padding="14,11" BorderBrush="{StaticResource RowLine}" BorderThickness="0,0,0,1">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid Width="38" Height="38" VerticalAlignment="Top" Margin="0,1,11,0">
+                      <Border CornerRadius="10">
+                        <Border.Background><SolidColorBrush Color="{Binding AvatarColor}"/></Border.Background>
+                        <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      </Border>
+                      <Ellipse Width="10" Height="10" Stroke="White" StrokeThickness="1.8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-2,-2" ToolTip="{Binding StateText}">
+                        <Ellipse.Fill><SolidColorBrush Color="{Binding StateColor}"/></Ellipse.Fill>
+                      </Ellipse>
+                    </Grid>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                      <DockPanel>
+                        <Border DockPanel.Dock="Right" CornerRadius="4" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                          <Border.Style>
+                            <Style TargetType="Border">
+                              <Setter Property="Visibility" Value="Collapsed"/>
+                              <Style.Triggers><DataTrigger Binding="{Binding HasAgentBadge}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                            </Style>
+                          </Border.Style>
+                          <Border.Background><SolidColorBrush Color="{Binding AgentStatusBack}"/></Border.Background>
+                          <TextBlock Text="{Binding AgentStatusText}" FontSize="11">
+                            <TextBlock.Foreground><SolidColorBrush Color="{Binding AgentStatusFore}"/></TextBlock.Foreground>
+                          </TextBlock>
+                        </Border>
+                        <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                      </DockPanel>
+                      <TextBlock Text="{Binding LastLine}" Margin="0,3,0,0" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis">
                         <TextBlock.Style>
                           <Style TargetType="TextBlock">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers><DataTrigger Binding="{Binding PageLoaded}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                            <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
                           </Style>
                         </TextBlock.Style>
                       </TextBlock>
-                      <Border DockPanel.Dock="Right" CornerRadius="4" Padding="5,0,5,1" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="客服接待状态">
-                        <Border.Background><SolidColorBrush Color="{Binding AgentStatusBack}"/></Border.Background>
-                        <TextBlock Text="{Binding AgentStatusText}" FontSize="11">
-                          <TextBlock.Foreground><SolidColorBrush Color="{Binding AgentStatusFore}"/></TextBlock.Foreground>
-                        </TextBlock>
+                      <DockPanel Margin="0,3,0,0">
+                        <DockPanel.Style>
+                          <Style TargetType="DockPanel">
+                            <Style.Triggers><DataTrigger Binding="{Binding FlagText}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                          </Style>
+                        </DockPanel.Style>
+                        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="{StaticResource Warn}" Margin="0,1,4,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding FlagText}" Foreground="{StaticResource Warn}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
+                      </DockPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="8,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center">
+                      <Border Background="{StaticResource Alert}" CornerRadius="9" MinWidth="18" Height="18" Padding="5,0" HorizontalAlignment="Right">
+                        <Border.Style>
+                          <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers><DataTrigger Binding="{Binding HasWaiting}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                          </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding Waiting}" Foreground="White" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                       </Border>
-                      <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock Text="{Binding LastLine}" Margin="0,3,0,0" Foreground="{StaticResource Body}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                    <DockPanel Margin="0,3,0,0">
-                      <DockPanel.Style>
-                        <Style TargetType="DockPanel">
-                          <Style.Triggers><DataTrigger Binding="{Binding FlagText}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
-                        </Style>
-                      </DockPanel.Style>
-                      <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="{StaticResource Warn}" Margin="0,1,4,0" VerticalAlignment="Center"/>
-                      <TextBlock Text="{Binding FlagText}" Foreground="{StaticResource Warn}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                    </DockPanel>
-                  </StackPanel>
-                  <StackPanel Grid.Column="2" Margin="8,0,0,0" HorizontalAlignment="Right">
-                    <Border Background="{StaticResource Alert}" CornerRadius="9" MinWidth="18" Height="18" Padding="5,0" HorizontalAlignment="Right">
-                      <Border.Style>
-                        <Style TargetType="Border">
-                          <Setter Property="Visibility" Value="Collapsed"/>
-                          <Style.Triggers><DataTrigger Binding="{Binding HasWaiting}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                        </Style>
-                      </Border.Style>
-                      <TextBlock Text="{Binding Waiting}" Foreground="White" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <TextBlock Text="{Binding WaitText}" FontSize="11" Margin="0,4,0,0" HorizontalAlignment="Right">
-                      <TextBlock.Foreground><SolidColorBrush Color="{Binding WaitColor}"/></TextBlock.Foreground>
-                    </TextBlock>
-                  </StackPanel>
-                </Grid>
-              </Border>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-      </Grid>
-    </DockPanel>
+                      <TextBlock Text="{Binding WaitText}" FontSize="11" Margin="0,4,0,0" HorizontalAlignment="Right">
+                        <TextBlock.Foreground><SolidColorBrush Color="{Binding WaitColor}"/></TextBlock.Foreground>
+                      </TextBlock>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </DockPanel>
+    </Border>
 
-    <!-- 右侧：顶栏 + 官方页面 / 设置 -->
+    <!-- 右侧主工作区 -->
     <DockPanel Grid.Column="2">
-      <Border x:Name="UpdateBar" DockPanel.Dock="Top" Background="#FFF6E5" Padding="14,7" BorderBrush="#F0D9A8" BorderThickness="0,0,0,1" Visibility="Collapsed">
+      <Border x:Name="UpdateBar" DockPanel.Dock="Top" Background="#FFFBEB" Padding="14,7" BorderBrush="#FDE68A" BorderThickness="0,0,0,1" Visibility="Collapsed">
         <DockPanel>
           <Button x:Name="UpdateNow" DockPanel.Dock="Right" Content="立即更新" Style="{StaticResource AccentButton}" Click="UpdateNow_Click"/>
           <Button x:Name="UpdateLater" DockPanel.Dock="Right" Content="稍后" Margin="0,0,8,0" Click="UpdateLater_Click"/>
-          <TextBlock Text="&#xE896;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="#7A4B00" VerticalAlignment="Center" Margin="0,0,8,0"/>
-          <TextBlock x:Name="UpdateText" VerticalAlignment="Center" Foreground="#7A4B00" TextWrapping="Wrap"/>
+          <TextBlock Text="&#xE896;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="14" Foreground="#B45309" VerticalAlignment="Center" Margin="0,0,8,0"/>
+          <TextBlock x:Name="UpdateText" VerticalAlignment="Center" Foreground="#92400E" TextWrapping="Wrap"/>
         </DockPanel>
       </Border>
-      <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" Padding="14,0" Height="50" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,1">
+      <Border x:Name="OfflineAlertBar" DockPanel.Dock="Top" Background="#FEF2F2" Padding="14,8" BorderBrush="#FCA5A5" BorderThickness="0,0,0,1" Visibility="Collapsed">
         <DockPanel>
-          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-            <ComboBox x:Name="BackOfficePicker" Width="130" SelectionChanged="BackOffice_Selected" ToolTip="在当前店铺的登录状态里打开商家后台页面"/>
-            <ToggleButton x:Name="PhraseToggle" Margin="8,0,0,0" Checked="PhraseToggle_Changed" Unchecked="PhraseToggle_Changed" ToolTip="打开或收起右侧快捷短语">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+            <Button x:Name="OfflineReloginBtn" Content="一键重登" Style="{StaticResource AccentButton}" Padding="12,4" MinHeight="28" FontSize="12.5" Margin="0,0,8,0" Click="ReloginExpired_Click" Visibility="Collapsed"/>
+            <Button Content="查看掉线" Padding="10,4" MinHeight="28" FontSize="12.5" Margin="0,0,8,0" Click="ViewOffline_Click"/>
+            <Button Content="稍后" Padding="10,4" MinHeight="28" FontSize="12.5" Click="DismissOfflineAlert_Click"/>
+          </StackPanel>
+          <TextBlock x:Name="OfflineAlertIcon" Text="&#xE7BA;" DockPanel.Dock="Left" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="#DC2626" VerticalAlignment="Center" Margin="0,0,8,0"/>
+          <TextBlock x:Name="OfflineAlertText" VerticalAlignment="Center" Foreground="#991B1B" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        </DockPanel>
+      </Border>
+      <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" Padding="16,0" Height="50" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+            <Button x:Name="BackChatBtn" Padding="10,5" IsEnabled="False" Click="BackChat_Click" ToolTip="退回上一个接待的聊天（Alt + ←）">
               <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#xE8F2;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                <TextBlock Text="&#xE72B;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                <TextBlock Text="上一个"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="RecentChatsBtn" Padding="7,5" Margin="3,0,0,0" IsEnabled="False" Click="RecentChats_Click" ToolTip="查看最近接待过的聊天列表">
+              <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9.5" VerticalAlignment="Center"/>
+            </Button>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Padding="9,5" Margin="0,0,8,0" Click="ReloadPage_Click" ToolTip="刷新当前飞鸽页面">
+              <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center"/>
+            </Button>
+            <ComboBox x:Name="BackOfficePicker" Width="120" SelectionChanged="BackOffice_Selected"/>
+            <ToggleButton x:Name="ManualRestToggle" Margin="8,0,0,0" Checked="ManualRest_Changed" Unchecked="ManualRest_Changed"
+                ToolTip="一键切换临时休息值守：开启期间自动发送客服休息话术，回来再点一下恢复常规排班">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE708;" FontFamily="{StaticResource IconFont}" FontSize="12.5" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                <TextBlock x:Name="ManualRestLabel" Text="临时休息"/>
+              </StackPanel>
+            </ToggleButton>
+            <Button x:Name="AutoReplyBtn" Margin="8,0,0,0" Click="AiReply_Click">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="AutoReplyDot" Width="7" Height="7" Fill="#22C55E" VerticalAlignment="Center" Margin="0,0,6,0" Visibility="Collapsed"/>
+                <TextBlock Text="&#xE99A;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                <TextBlock x:Name="AutoReplyLabel" Text="自动回复"/>
+              </StackPanel>
+            </Button>
+            <ToggleButton x:Name="PhraseToggle" Margin="8,0,0,0" Checked="PhraseToggle_Changed" Unchecked="PhraseToggle_Changed">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE8F2;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,1,5,0"/>
                 <TextBlock Text="快捷短语"/>
               </StackPanel>
             </ToggleButton>
           </StackPanel>
-          <TextBlock Text="&#xE719;" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-          <TextBlock x:Name="PageState" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"
-              Text="点左侧店铺打开它的官方飞鸽页面，会自动点开等待最久的买家。"/>
+          <TextBlock x:Name="PageState" VerticalAlignment="Center" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis" Text=""/>
         </DockPanel>
       </Border>
+
       <Grid>
         <StackPanel x:Name="PageHint" HorizontalAlignment="Center" VerticalAlignment="Center">
-          <Image Source="Assets/logo.png" Width="64" Height="64" Opacity="0.9" RenderOptions.BitmapScalingMode="HighQuality"/>
-          <TextBlock Text="电潮抖店客服平台" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Ink}" HorizontalAlignment="Center" Margin="0,14,0,8"/>
-          <TextBlock Foreground="{StaticResource Muted}" FontSize="14" TextAlignment="Center" LineHeight="22"
-              Text="后台已为全部店铺保持在线并接收消息。&#x0a;有消息的店铺会出现在左侧最上面。"/>
+          <Image Source="Assets/logo.png" Width="60" Height="60" Opacity="0.88" RenderOptions.BitmapScalingMode="HighQuality"/>
+          <TextBlock Text="电潮抖店客服平台" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Ink}" HorizontalAlignment="Center" Margin="0,14,0,6"/>
+          <TextBlock Foreground="{StaticResource Subtle}" FontSize="13" HorizontalAlignment="Center" Text="在左侧选择店铺开始接待"/>
         </StackPanel>
         <Grid x:Name="PageHost" Background="Transparent"/>
+
+        <!-- 设置页（简洁商务风，去冗余提示） -->
         <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" Background="{StaticResource Canvas}" VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="28,22,28,28" MaxWidth="760" HorizontalAlignment="Left">
-            <TextBlock Text="设置" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+          <StackPanel Margin="32,26,32,32" MaxWidth="660" HorizontalAlignment="Left" Width="660">
+            <TextBlock Text="设置" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Ink}" Margin="0,0,0,4"/>
 
             <Border Style="{StaticResource Card}">
-              <StackPanel>
-                <TextBlock Text="软件账号" Style="{StaticResource CardTitle}"/>
-                <TextBlock x:Name="AccountInfo" Foreground="{StaticResource Body}" TextWrapping="Wrap"/>
-                <Button Content="退出登录" HorizontalAlignment="Left" Margin="0,10,0,0" Click="SignOut_Click"/>
-              </StackPanel>
+              <DockPanel>
+                <Button DockPanel.Dock="Right" Content="退出账号" VerticalAlignment="Center" Click="SignOut_Click"/>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="软件账号" Style="{StaticResource CardTitle}" Margin="0,0,0,4"/>
+                  <TextBlock x:Name="AccountInfo" Foreground="{StaticResource Muted}" FontSize="12.5" LineHeight="19" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
             </Border>
 
             <Border Style="{StaticResource Card}">
               <StackPanel>
-                <TextBlock Text="子账号与店铺" Style="{StaticResource CardTitle}"/>
-                <TextBlock Foreground="{StaticResource Muted}" TextWrapping="Wrap" LineHeight="20" Text="在抖店官方页面登录一个子账号（账号、密码、验证码由你自己输入，软件不读取、不保存），登录后自动登录并上线名下全部店铺。"/>
-                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                  <Button x:Name="LoginButton" Content="登录子账号" Style="{StaticResource AccentButton}" Click="Login_Click"/>
-                  <TextBlock x:Name="LoginState" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
-                </StackPanel>
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ReloginAllBtn" Content="一键重登" Margin="0,0,8,0" Click="ReloginAll_Click" Visibility="Collapsed"/>
+                    <Button x:Name="LoginButton" Content="＋ 登录子账号" Style="{StaticResource AccentButton}" Click="Login_Click"/>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="子账号与店铺" Style="{StaticResource CardTitle}" Margin="0"/>
+                    <TextBlock x:Name="LoginState" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="12"/>
+                  </StackPanel>
+                </DockPanel>
                 <StackPanel x:Name="AccountPanel" Margin="0,12,0,0"/>
               </StackPanel>
             </Border>
 
             <Border Style="{StaticResource Card}">
               <StackPanel>
-                <TextBlock Text="页面与提醒" Style="{StaticResource CardTitle}"/>
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="同时保留官方页面：" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
-                  <ComboBox x:Name="PageLimit" Width="80" SelectionChanged="PageLimit_Changed"/>
-                  <TextBlock Text=" 家" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
-                </StackPanel>
-                <TextBlock Text="每个约 350 MB，超出时关闭最久没用的，不影响收消息。" Margin="0,6,0,0" Foreground="{StaticResource Muted}" FontSize="12"/>
-                <CheckBox x:Name="SoundOn" Content="新消息提示音" Margin="0,14,0,0" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
-                <CheckBox x:Name="AutoOnline" Content="启动后自动把客服设为在线" Margin="0,10,0,0" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                <TextBlock Text="常规" Style="{StaticResource CardTitle}"/>
+                <DockPanel Margin="0,2,0,12">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ComboBox x:Name="PageLimit" Width="76" SelectionChanged="PageLimit_Changed"/>
+                    <TextBlock Text=" 家" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="同时缓存页面上限" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
+                    <TextBlock Text="（不影响后台收消息）" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" FontSize="12" Margin="6,0,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <Border Height="1" Background="{StaticResource RowLine}" Margin="0,0,0,12"/>
+                <DockPanel Margin="0,0,0,12">
+                  <CheckBox x:Name="SoundOn" DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBox}" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                  <TextBlock Text="新消息声音提醒" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
+                </DockPanel>
+                <Border Height="1" Background="{StaticResource RowLine}" Margin="0,0,0,12"/>
+                <DockPanel Margin="0,0,0,12">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="试听" Padding="10,2" MinHeight="26" FontSize="12" Margin="0,0,10,0" Click="TestOfflineSound_Click"/>
+                    <CheckBox x:Name="OfflineSoundOn" Style="{StaticResource SwitchCheckBox}" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="店铺掉线语音提醒" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
+                    <TextBlock Text="（掉线超 15 秒或登录过期时播报）" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" FontSize="12" Margin="6,0,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <Border Height="1" Background="{StaticResource RowLine}" Margin="0,0,0,12"/>
+                <DockPanel>
+                  <CheckBox x:Name="AutoOnline" DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBox}" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                  <TextBlock Text="启动时自动将客服设为在线" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
+                </DockPanel>
               </StackPanel>
             </Border>
 
             <Border Style="{StaticResource Card}">
               <StackPanel>
-                <TextBlock Text="自动回复与智能客服" Style="{StaticResource CardTitle}"/>
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="自动回复（按时间段发固定话术）：" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
-                  <Button Content="设置…" Click="BreakReply_Click"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                  <TextBlock Text="官方智能客服（全部店铺）：" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
-                  <Button Content="全部开启" Tag="open" Click="RobotAll_Click"/>
-                  <Button Content="全部关闭" Margin="8,0,0,0" Tag="close" Click="RobotAll_Click"/>
-                </StackPanel>
-                <TextBlock Text="单独几家店可在「批量操作」里开启或关闭。" Margin="0,6,0,0" Foreground="{StaticResource Muted}" FontSize="12"/>
+                <TextBlock Text="接待与机器人" Style="{StaticResource CardTitle}"/>
+                <DockPanel Margin="0,0,0,12">
+                  <Button DockPanel.Dock="Right" Content="设置…" Width="76" Click="AiReply_Click"/>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="自动回复与 AI 值守" Foreground="{StaticResource Ink}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="AiReplySummary" Margin="10,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="12"/>
+                  </StackPanel>
+                </DockPanel>
+                <Border Height="1" Background="{StaticResource RowLine}" Margin="0,0,0,12"/>
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="全店开启" Tag="open" Click="RobotAll_Click"/>
+                    <Button Content="全店关闭" Margin="8,0,0,0" Tag="close" Click="RobotAll_Click"/>
+                  </StackPanel>
+                  <TextBlock Text="飞鸽官方智能客服" VerticalAlignment="Center" Foreground="{StaticResource Ink}"/>
+                </DockPanel>
               </StackPanel>
             </Border>
 
             <Border Style="{StaticResource Card}">
-              <StackPanel>
-                <TextBlock Text="关于" Style="{StaticResource CardTitle}"/>
-                <TextBlock x:Name="AboutText" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                <Button Content="打开日志所在文件夹" HorizontalAlignment="Left" Margin="0,10,0,0" Click="OpenLogFolder_Click"/>
-              </StackPanel>
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                  <Button x:Name="CheckUpdateBtn" Content="检查更新" Margin="0,0,8,0" Click="CheckUpdate_Click"/>
+                  <Button Content="打开数据目录" Click="OpenLogFolder_Click"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock x:Name="AboutText" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="13"/>
+                  <TextBlock x:Name="UpdateCheckStatus" VerticalAlignment="Center" Foreground="{StaticResource Subtle}" FontSize="12" Margin="12,0,0,0"/>
+                </StackPanel>
+              </DockPanel>
             </Border>
           </StackPanel>
         </ScrollViewer>
       </Grid>
     </DockPanel>
 
-    <!-- 快捷短语面板 -->
-    <Border x:Name="PhrasePanel" Grid.Column="3" Width="300" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Visibility="Collapsed">
+    <!-- 快捷短语侧栏 -->
+    <Border x:Name="PhrasePanel" Grid.Column="3" Width="288" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Visibility="Collapsed">
       <DockPanel>
         <StackPanel DockPanel.Dock="Top" Margin="14,14,14,10">
           <TextBlock Text="快捷短语" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
-          <TextBlock Text="点击填入当前会话，不会自动发送" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
-          <TextBox x:Name="PhraseSearch" Style="{StaticResource SearchBox}" Tag="搜索短语" MinHeight="30" Margin="0,10,0,0" TextChanged="PhraseSearch_Changed" ToolTip="搜索短语"/>
+          <TextBox x:Name="PhraseSearch" Style="{StaticResource SearchBox}" Tag="搜索短语" MinHeight="32" Margin="0,10,0,0" TextChanged="PhraseSearch_Changed"/>
           <ComboBox x:Name="PhraseGroup" Margin="0,8,0,0" SelectionChanged="PhraseGroup_Changed"/>
         </StackPanel>
         <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,10">
           <StackPanel Orientation="Horizontal">
-            <Button Content="新增" Click="PhraseAdd_Click"/>
+            <Button Content="＋ 新增" Click="PhraseAdd_Click"/>
             <Button Content="导入…" Margin="8,0,0,0" Click="PhraseImport_Click"/>
           </StackPanel>
         </Border>
@@ -291,10 +404,10 @@
           </ListBox.ContextMenu>
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <Border Padding="14,9" BorderBrush="{StaticResource RowLine}" BorderThickness="0,0,0,1">
+              <Border Padding="14,10" BorderBrush="{StaticResource RowLine}" BorderThickness="0,0,0,1">
                 <StackPanel>
                   <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{StaticResource Ink}" LineHeight="19"/>
-                  <TextBlock Text="{Binding Group}" FontSize="11" Foreground="{StaticResource Muted}" Margin="0,3,0,0"/>
+                  <TextBlock Text="{Binding Group}" FontSize="11" Foreground="{StaticResource Subtle}" Margin="0,3,0,0"/>
                 </StackPanel>
               </Border>
             </DataTemplate>

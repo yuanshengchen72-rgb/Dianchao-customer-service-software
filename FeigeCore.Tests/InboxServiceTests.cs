@@ -77,33 +77,27 @@ public class InboxServiceTests
     }
 
     [Fact]
-    public void ConversationEndedClearsWaiting()
+    public void ConversationEndedDoesNotClearUnansweredWaiting()
     {
+        // 休息自动回复（Automatic）或欢迎语发出 15 分钟后，平台会推送超时关闭（msgType=1005），不能灭掉待人工处理的红标
         var inbox = new InboxService([]);
         inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0));
-        inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddMinutes(5)));
-        Assert.Empty(inbox.Waiting());
-    }
-
-    [Fact]
-    public void StaleCloseEventDoesNotClearNewerBuyerMessage()
-    {
-        var inbox = new InboxService([]);
-        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 60));
-        inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddSeconds(30), "close-1"));  // 迟到的旧关闭事件
+        inbox.Apply(Msg("s1", "c1", SenderKind.Automatic, 3, "您好亲，客服休息中"));
+        var affected = inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddMinutes(15), "close-1"));
+        Assert.Empty(affected);
         var shop = Assert.Single(inbox.Waiting());
-        Assert.Equal(T0.AddSeconds(60), shop.OldestWaiting);
+        Assert.Equal(1, shop.WaitingBuyers);
+        Assert.Equal(T0, shop.OldestWaiting);
     }
 
     [Fact]
-    public void DuplicateCloseEventIsIgnored()
+    public void BuyerMessageOlderThanKnownReplyDoesNotNotifyOrStartWaiting()
     {
         var inbox = new InboxService([]);
-        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0));
-        Assert.Equal(["s1"], inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddSeconds(30), "close-1")));
-        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 40));
-        Assert.Empty(inbox.Apply(new ConversationEndedEvent("s1", "c1", "timeout", T0.AddSeconds(30), "close-1")));
-        Assert.Single(inbox.Waiting());
+        inbox.Apply(Msg("s1", "c1", SenderKind.HumanAgent, 30, "在的"));
+        var affected = inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0));   // 迟到的旧买家消息
+        Assert.Empty(affected);
+        Assert.Empty(inbox.Waiting());
     }
 
     [Fact]
@@ -174,13 +168,35 @@ public class InboxServiceTests
     }
 
     [Fact]
-    public void MaybeMissedFlagIsSetAndClearedOnOpen()
+    public void MaybeMissedFlagIsSetAndClearedOnOpenOrMarkHandled()
     {
         var inbox = new InboxService([]);
         inbox.Apply(new ShopStatusEvent("s1", "店一", "小贰", ShopConnState.Online, "", true, T0));
         Assert.Equal("maybe-missed", inbox.Get("s1")!.Flag);
+        Assert.Equal(1, inbox.FlaggedWithoutWaitingCount);
         inbox.ClearFlag("s1");
         Assert.Equal("", inbox.Get("s1")?.Flag ?? "");
+        Assert.Equal(0, inbox.FlaggedWithoutWaitingCount);
+
+        inbox.Apply(new ShopStatusEvent("s2", "店二", "小贰", ShopConnState.Online, "", true, T0));
+        inbox.MarkHandled("s2");
+        Assert.Null(inbox.Get("s2"));
+
+        // ClearAllFlags 仅清除所有断线核对标记，绝不误删真正有待回复买家的红标消息
+        inbox.Apply(Msg("s3", "c3", SenderKind.Buyer, 0, "在吗"));
+        inbox.Apply(new ShopStatusEvent("s3", "店三", "小贰", ShopConnState.Online, "", true, T0.AddSeconds(5)));
+        inbox.Apply(new ShopStatusEvent("s4", "店四", "小贰", ShopConnState.Online, "", true, T0.AddSeconds(5)));
+        Assert.Equal(2, inbox.FlaggedCount);
+        Assert.Equal(1, inbox.FlaggedWithoutWaitingCount);
+
+        var cleared = inbox.ClearAllFlags();
+        Assert.Equal(2, cleared);
+        Assert.Equal(0, inbox.FlaggedCount);
+        Assert.Equal(0, inbox.FlaggedWithoutWaitingCount);
+        Assert.Null(inbox.Get("s4"));
+        var s3 = inbox.Get("s3")!;
+        Assert.Equal(1, s3.WaitingBuyers);
+        Assert.Equal("", s3.Flag);
     }
 
     [Fact]
@@ -202,5 +218,46 @@ public class InboxServiceTests
         inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0, nick: "新钱男装"));
         Assert.Equal("新钱男装", inbox.NickOf("s1", "c1"));
         Assert.Null(inbox.NickOf("s1", "c2"));
+    }
+
+    [Fact]
+    public void AllocationNoticeStartsWaitingAndPreAllocation301ReplacesPlaceholderCleanly()
+    {
+        var inbox = new InboxService([]);
+        // 1. 实时推送先收到「客服接入」（买家分配前 2 秒发的话未走推送）
+        var assign = new ChatMessageEvent("s1", "c1", "assign-1", SenderKind.System, "", "客服大掌柜接入", 1000,
+            T0.AddSeconds(2), "tk", OpensCountdown: true);
+        Assert.Equal(["s1"], inbox.Apply(assign));
+        var w1 = Assert.Single(inbox.Waiting());
+        Assert.Equal(1, w1.WaitingBuyers);
+        Assert.Equal(InboxService.AllocationPlaceholder, w1.LastPreview);
+
+        // 2. 随后 50ms 内 301 只读补拉回分配前 4 秒的进入卡片（含买家昵称）与分配前 2 秒的真实买家提问
+        var enter = new ChatMessageEvent("s1", "c1", "enter-1", SenderKind.System, "贵财职周周学姐", "[用户正在查看订单]", 1000,
+            T0.AddSeconds(-2), "tk");
+        var buyerPre = new ChatMessageEvent("s1", "c1", "buyer-pre", SenderKind.Buyer, "贵财职周周学姐", "两天了还不发货吗", 1000,
+            T0, "tk", OpensCountdown: true);
+        inbox.Apply(enter);
+        inbox.Apply(buyerPre);
+
+        var w2 = Assert.Single(inbox.Waiting());
+        Assert.Equal(1, w2.WaitingBuyers);
+        Assert.Equal("贵财职周周学姐", w2.LastNick);
+        Assert.Equal("两天了还不发货吗", w2.LastPreview);
+        Assert.Equal(1, inbox.Dirty().Single().Unreplied);
+
+        // 3. 真人客服回复后清除等待红标
+        inbox.Apply(Msg("s1", "c1", SenderKind.HumanAgent, 10, "亲今天安排发出"));
+        Assert.Empty(inbox.Waiting());
+    }
+
+    [Fact]
+    public void TransferToAnotherAgentClearsWaiting()
+    {
+        var inbox = new InboxService([]);
+        inbox.Apply(Msg("s1", "c1", SenderKind.Buyer, 0));
+        var affected = inbox.Apply(new ConversationEndedEvent("s1", "c1", "transfer", T0.AddSeconds(5), "tr-1"));
+        Assert.Equal(["s1"], affected);
+        Assert.Empty(inbox.Waiting());
     }
 }

@@ -4,10 +4,12 @@ using System.Net;
 namespace FeigeCore.Login;
 
 /// <summary>店铺掉登录时用所属子账号重登；同一子账号的探测结果缓存 1 分钟，子账号失效后 5 分钟内不再尝试。</summary>
-public sealed class AccountRelogin(ShopVault vault, string userAgent, Action<string> log)
+public sealed class AccountRelogin(ShopVault vault, string userAgent, Action<string> log, Action<string>? onAccountExpired = null)
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
     private readonly ConcurrentDictionary<string, (DateTime At, AccountProbe? Probe, CookieContainer? Jar)> cache = new();
+
+    public void Invalidate(string accountKey) => cache.TryRemove(accountKey, out _);
 
     public async Task<CookieContainer?> ReloginAsync(ShopRecord shop, CancellationToken ct)
     {
@@ -33,7 +35,14 @@ public sealed class AccountRelogin(ShopVault vault, string userAgent, Action<str
                     {
                         log($"子账号 {shop.AccountKey} 登录已失效，需要重新登录：{ex.Message}");
                         vault.Update(ix => { if (ix.Accounts.FirstOrDefault(a => a.Key == shop.AccountKey) is { } a) a.Status = "需要重新登录"; });
+                        onAccountExpired?.Invoke(shop.AccountKey);
                     }
+                }
+                else if (!string.IsNullOrEmpty(shop.AccountKey))
+                {
+                    log($"子账号 {shop.AccountKey} 缺少登录凭证，需要重新登录");
+                    vault.Update(ix => { if (ix.Accounts.FirstOrDefault(a => a.Key == shop.AccountKey) is { } a) a.Status = "需要重新登录"; });
+                    onAccountExpired?.Invoke(shop.AccountKey);
                 }
                 cache[shop.AccountKey] = (DateTime.UtcNow, probe, account);
             }
@@ -45,7 +54,16 @@ public sealed class AccountRelogin(ShopVault vault, string userAgent, Action<str
             ?? throw new ShopLoginException("子账号已看不到这家店");
         var jar = await ShopLoginClient.LoginShopAsync(account, probe, entry, userAgent, ct);
         vault.SaveShop(shop.ShopId, jar);
-        vault.Update(ix => { if (ix.Shops.FirstOrDefault(s => s.ShopId == shop.ShopId) is { } r) { r.LoggedInAt = DateTimeOffset.Now; r.Status = "已登录"; r.Error = ""; } });
+        vault.Update(ix =>
+        {
+            if (ix.Shops.FirstOrDefault(s => s.ShopId == shop.ShopId) is { } r)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.ShopName)) r.ShopName = entry.ShopName.Trim();
+                r.LoggedInAt = DateTimeOffset.Now;
+                r.Status = "已登录";
+                r.Error = "";
+            }
+        });
         return jar;
     }
 }

@@ -16,12 +16,14 @@ public sealed class UpdateService(HttpClient http, Uri manifestUrl, IReadOnlyCol
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
 
-    /// <summary>COS 上的 version.json：有比当前新的版本才返回；任何错误返回 null（不影响使用）。</summary>
+    /// <summary>COS 上的 version.json：有比当前新的版本才返回；附带时间戳防 CDN 缓存；任何错误返回 null（不影响使用）。</summary>
     public async Task<ReleaseInfo?> CheckAsync(CancellationToken ct)
     {
         try
         {
-            var text = await http.GetStringAsync(manifestUrl, ct);
+            var sep = string.IsNullOrEmpty(manifestUrl.Query) ? "?" : "&";
+            var freshUrl = new Uri($"{manifestUrl}{sep}t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}");
+            var text = await http.GetStringAsync(freshUrl, ct);
             return Accept(JsonSerializer.Deserialize<ReleaseInfo>(text, Json));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
@@ -40,8 +42,9 @@ public sealed class UpdateService(HttpClient http, Uri manifestUrl, IReadOnlyCol
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(center, "/v1/product-updates/latest"));
+            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(center, $"/v1/product-updates/latest?t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}"));
             req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+            req.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
             req.Headers.Add("X-Software-Product", product);
             using var res = await http.SendAsync(req, ct);
             var root = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct)).RootElement;

@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using FeigeCore.Security;
 
 namespace FeigeCore.Sessions;
 
@@ -22,7 +23,7 @@ public sealed record StatusResult(bool Ok, string Message);
 /// <summary>读取和修改本店客服接待状态。http 需带该店 Cookie 和飞鸽页面的 Origin/Referer。</summary>
 public static class AgentStatusClient
 {
-    private const string Base = "https://pigeon.jinritemai.com/backstage";
+    private static string Base => SecretVault.Get("feige_backstage_base");
 
     /// <summary>与飞鸽页面切换「在线 / 小休 / 离线」相同：POST /backstage/uponlineservice {status}。</summary>
     public static async Task<StatusResult> SetAsync(HttpClient http, AgentStatus status, CancellationToken ct)
@@ -51,12 +52,25 @@ public static class AgentStatusClient
         return currentUser.TryGetProperty("CustomerServiceInfo", out var info) && info.TryGetProperty("id", out var id) ? id.ToString() : "";
     }
 
-    /// <summary>读取本店客服当前状态：先按客服 ID 匹配，再按客服名；找不到返回 null。</summary>
+    /// <summary>读取本店客服当前状态：先按客服 ID 匹配，再按客服名；找不到返回 null。登录态失效时抛出 <see cref="LoginExpiredException"/>。</summary>
     public static async Task<AgentStatus?> GetAsync(HttpClient http, string agentId, string agentName, CancellationToken ct)
     {
         try
         {
-            var root = JsonDocument.Parse(await http.GetStringAsync($"{Base}/onlineservice?busy=1&biz_type=4&_pms=1", ct)).RootElement;
+            using var res = await http.GetAsync($"{Base}/onlineservice?busy=1&biz_type=4&_pms=1", ct);
+            var body = await res.Content.ReadAsStringAsync(ct);
+            JsonElement root;
+            try { root = JsonDocument.Parse(body).RootElement; }
+            catch (JsonException)
+            {
+                if (ShopListener.IsAuthExpiredResponse(res.StatusCode, body))
+                    throw new LoginExpiredException($"onlineservice 登录态失效（HTTP {(int)res.StatusCode}）");
+                return null;
+            }
+            var code = root.TryGetProperty("code", out var c) ? c.ToString() : "";
+            var msg = root.TryGetProperty("msg", out var m) ? m.ToString() : "";
+            if (code != "0" && ShopListener.IsAuthExpiredResponse(res.StatusCode, body, code, msg))
+                throw new LoginExpiredException($"onlineservice code={code} {msg}".Trim());
             if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) return null;
             JsonElement? hit = null;
             foreach (var s in data.EnumerateArray())

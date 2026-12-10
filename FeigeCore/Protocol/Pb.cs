@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 
 namespace FeigeCore.Protocol;
@@ -93,5 +94,82 @@ public static class Pb
             catch (FormatException) { }
         }
         return map;
+    }
+
+    /// <summary>
+    /// 解压 Frontier pbbp2 外层帧载荷（支持 __lz4 / lz4 裸块压缩与 gzip，单帧上限 4 MiB 防畸形包膨胀）。
+    /// </summary>
+    public static ReadOnlyMemory<byte> DecompressPayload(ReadOnlyMemory<byte> payload, string encoding, int maxOutputBytes = 4 * 1024 * 1024)
+    {
+        if (payload.IsEmpty) return payload;
+        if (encoding.Contains("lz4", StringComparison.OrdinalIgnoreCase))
+            return Lz4Decompress(payload.Span, maxOutputBytes);
+        if (encoding.Contains("gzip", StringComparison.OrdinalIgnoreCase) ||
+            (encoding.Length > 0 && payload.Length >= 2 && payload.Span[0] == 0x1F && payload.Span[1] == 0x8B))
+            return GzipDecompress(payload, maxOutputBytes);
+        return payload;
+    }
+
+    public static byte[] Lz4Decompress(ReadOnlySpan<byte> src, int maxOutputBytes = 4 * 1024 * 1024)
+    {
+        if (src.IsEmpty) return [];
+        var dst = new List<byte>(Math.Min(maxOutputBytes, Math.Max(256, src.Length * 3)));
+        var i = 0;
+        while (i < src.Length)
+        {
+            int token = src[i++];
+            int litLen = token >> 4;
+            if (litLen == 15)
+            {
+                byte b;
+                do
+                {
+                    if (i >= src.Length) throw new FormatException("truncated lz4 literal length");
+                    b = src[i++];
+                    litLen += b;
+                    if (litLen > maxOutputBytes) throw new FormatException("lz4 literal too large");
+                } while (b == 255);
+            }
+            if (litLen < 0 || i + litLen > src.Length || dst.Count + litLen > maxOutputBytes)
+                throw new FormatException("bad lz4 literal bounds");
+            for (var k = 0; k < litLen; k++) dst.Add(src[i++]);
+            if (i >= src.Length) break;
+
+            if (i + 2 > src.Length) throw new FormatException("truncated lz4 offset");
+            int offset = src[i++] | (src[i++] << 8);
+            if (offset <= 0 || offset > dst.Count) throw new FormatException("bad lz4 offset");
+
+            int matchLen = (token & 0x0F) + 4;
+            if ((token & 0x0F) == 15)
+            {
+                byte b;
+                do
+                {
+                    if (i >= src.Length) throw new FormatException("truncated lz4 match length");
+                    b = src[i++];
+                    matchLen += b;
+                    if (dst.Count + matchLen > maxOutputBytes) throw new FormatException("lz4 output too large");
+                } while (b == 255);
+            }
+            if (dst.Count + matchLen > maxOutputBytes) throw new FormatException("lz4 output too large");
+            int matchPos = dst.Count - offset;
+            for (var k = 0; k < matchLen; k++) dst.Add(dst[matchPos + k]);
+        }
+        return dst.ToArray();
+    }
+
+    private static byte[] GzipDecompress(ReadOnlyMemory<byte> src, int maxOutputBytes)
+    {
+        using var input = new MemoryStream(src.ToArray());
+        using var gz = new GZipStream(input, CompressionMode.Decompress);
+        using var output = new MemoryStream();
+        var buf = new byte[8192];
+        int read;
+        while ((read = gz.Read(buf, 0, buf.Length)) > 0)
+        {
+            if (output.Length + read > maxOutputBytes) throw new FormatException("gzip output too large");
+            output.Write(buf, 0, read);
+        }
+        return output.ToArray();
     }
 }

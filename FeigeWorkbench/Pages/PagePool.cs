@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using FeigeCore.Pages;
+using FeigeCore.Security;
+using FeigeCore.Vault;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -31,6 +35,7 @@ internal sealed class PagePool
     private readonly Grid host;
     private readonly Grid warmHost;
     private readonly Func<string, CookieContainer?> loadCookies;
+    private readonly Func<string, SavedAccountCredential?>? loadCredential;
     private readonly string userDataFolder;
     private readonly Action<string> log;
     private readonly PagePolicy policy;
@@ -40,12 +45,16 @@ internal sealed class PagePool
 
     /// <summary>店铺 ID、状态文字（加载中 / 已打开 x 秒 / 登录失效 …）。</summary>
     public event Action<string, string>? PageStatus;
+    /// <summary>在浏览器控件焦点内按下 Alt+← 时触发「退回上一个聊天」。</summary>
+    public event Action? BackRequested;
 
-    public PagePool(Grid host, Grid warmHost, Func<string, CookieContainer?> loadCookies, string userDataFolder, int limit, Action<string> log)
+    public PagePool(Grid host, Grid warmHost, Func<string, CookieContainer?> loadCookies, string userDataFolder, int limit, Action<string> log,
+        Func<string, SavedAccountCredential?>? loadCredential = null)
     {
         this.host = host;
         this.warmHost = warmHost;
         this.loadCookies = loadCookies;
+        this.loadCredential = loadCredential;
         this.userDataFolder = userDataFolder;
         this.log = log;
         policy = new PagePolicy(limit);
@@ -62,13 +71,22 @@ internal sealed class PagePool
     public bool IsLoaded(string shopId) => pages.TryGetValue(shopId, out var p) && p.Ready.Task.IsCompletedSuccessfully;
     public bool IsOpen(string shopId) => pages.ContainsKey(shopId);
 
+    // 后台缓存的飞鸽页面处于 Hidden 状态时，禁止 Chromium 60 秒定时器节流、窗口遮挡与渲染进程降级，确保页面内飞鸽长连接实时收发不卡顿
+    private const string KeepAliveBrowserArgs =
+        "--disable-background-timer-throttling " +
+        "--disable-backgrounding-occluded-windows " +
+        "--disable-renderer-backgrounding " +
+        "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling";
+
     public Task<CoreWebView2Environment> Environment()
     {
         if (environment != null) return environment;
         // 调试端口只在开发时由环境变量开启，安装版不带
         var port = System.Environment.GetEnvironmentVariable("FEIGE_DEV_DEBUG_PORT");
-        var options = new CoreWebView2EnvironmentOptions(port is { Length: > 0 }
-            ? $"--remote-debugging-port={port} --remote-allow-origins=http://127.0.0.1:{port}" : null);
+        var args = port is { Length: > 0 }
+            ? $"{KeepAliveBrowserArgs} --remote-debugging-port={port} --remote-allow-origins=http://127.0.0.1:{port}"
+            : KeepAliveBrowserArgs;
+        var options = new CoreWebView2EnvironmentOptions(args);
         return environment = CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
     }
 
@@ -101,9 +119,10 @@ internal sealed class PagePool
     {
         foreach (var s in policy.Touch(shopId, preload: false)) Close(s);
         if (!pages.TryGetValue(shopId, out var page)) page = Open(shopId, name);
+        else if (!string.IsNullOrWhiteSpace(name)) page.Name = name.Trim();
         current = shopId;
         foreach (var p in pages.Values) p.View.Visibility = p.ShopId == shopId ? Visibility.Visible : Visibility.Hidden;
-        if (!page.Ready.Task.IsCompleted) PageStatus?.Invoke(shopId, $"{name}：正在加载飞鸽页面…");
+        if (!page.Ready.Task.IsCompleted) PageStatus?.Invoke(shopId, $"{name} · 加载中…");
         return await page.Ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
     }
 
@@ -121,16 +140,27 @@ internal sealed class PagePool
         return await page.Ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
     }
 
-    /// <summary>后台预载：只占空闲名额，不挤掉已开页面，不切换当前页面。</summary>
+    /// <summary>后台预载：只占空闲名额，且同一时刻最多串行预热 1 个后台页面，防止多店同秒来消息扎堆初始化抢占界面与 CPU。</summary>
     public void Preload(string shopId, string name)
     {
-        if (pages.ContainsKey(shopId) || policy.TryPreload(shopId) == null) return;
+        if (pages.ContainsKey(shopId)) return;
+        if (pages.Values.Any(p => !p.Ready.Task.IsCompleted)) return;
+        if (policy.TryPreload(shopId) == null) return;
         Open(shopId, name).View.Visibility = Visibility.Hidden;
     }
 
     private Page Open(string shopId, string name)
     {
-        var page = new Page { ShopId = shopId, Name = name, View = new WebView2() };
+        var view = new WebView2();
+        view.KeyDown += (_, e) =>
+        {
+            if (Keyboard.Modifiers == ModifierKeys.Alt && (e.SystemKey == Key.Left || e.Key == Key.Left))
+            {
+                e.Handled = true;
+                BackRequested?.Invoke();
+            }
+        };
+        var page = new Page { ShopId = shopId, Name = name, View = view };
         pages[shopId] = page;
         host.Children.Add(page.View);
         _ = InitializeAsync(page);
@@ -147,7 +177,7 @@ internal sealed class PagePool
             var options = env.CreateCoreWebView2ControllerOptions();
             options.ProfileName = "shop-" + page.ShopId;
             await page.View.EnsureCoreWebView2Async(env, options);
-            if (!pages.ContainsKey(page.ShopId)) return;
+            if (!pages.TryGetValue(page.ShopId, out var currentPage) || !ReferenceEquals(currentPage, page)) return;
             var tCtl = page.Watch.ElapsedMilliseconds;
             var core = page.View.CoreWebView2;
             CookieInjector.Inject(core.CookieManager, jar);
@@ -173,10 +203,24 @@ internal sealed class PagePool
                     page.Ready.TrySetException(new InvalidOperationException("登录失效"));
                     return;
                 }
+                if ((core.Source ?? "").Contains("/login", StringComparison.OrdinalIgnoreCase) &&
+                    loadCredential?.Invoke(page.ShopId) is { } cred &&
+                    !string.IsNullOrWhiteSpace(cred.LoginId))
+                {
+                    try
+                    {
+                        var call = PageScript.BuildCallArgs(SecretVault.Get("js_login_autofill"), cred.LoginId, cred.Password, false);
+                        var args = JsonSerializer.Serialize(new { expression = call, awaitPromise = true, returnByValue = true, userGesture = true });
+                        await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", args);
+                        PageStatus?.Invoke(page.ShopId, $"{page.Name}：已自动填入账号密码，请点击页面「登录」按钮");
+                    }
+                    catch (Exception) { }
+                    return;
+                }
                 if (page.Ready.TrySetResult(core))
                 {
                     log($"打开 {page.Name}：环境 {tEnv} ms，控件 {tCtl - tEnv} ms，合计 {page.Watch.ElapsedMilliseconds} ms");
-                    PageStatus?.Invoke(page.ShopId, $"{page.Name}：飞鸽已打开（{page.Watch.Elapsed.TotalSeconds:N1} 秒）");
+                    PageStatus?.Invoke(page.ShopId, page.Name);
                 }
             };
             page.View.Source = Workspace;
@@ -186,7 +230,8 @@ internal sealed class PagePool
             log($"打开 {page.Name} 失败：{ex.Message}");
             PageStatus?.Invoke(page.ShopId, $"{page.Name}：打开失败（{ex.Message}）");
             page.Ready.TrySetException(ex);
-            Close(page.ShopId);
+            if (pages.TryGetValue(page.ShopId, out var currentPage) && ReferenceEquals(currentPage, page))
+                Close(page.ShopId);
         }
     }
 
@@ -257,5 +302,18 @@ internal sealed class PagePool
         host.Children.Remove(page.View);
         page.View.Dispose();
         if (current == shopId) current = null;
+    }
+
+    public void ReloadCurrent()
+    {
+        if (current != null && pages.TryGetValue(current, out var page) && page.View.CoreWebView2 != null)
+            page.View.CoreWebView2.Reload();
+    }
+
+    /// <summary>店铺名称变更后同步更新已打开页面缓存的标题名。</summary>
+    public void UpdateShopName(string shopId, string newName)
+    {
+        if (!string.IsNullOrWhiteSpace(newName) && pages.TryGetValue(shopId, out var page))
+            page.Name = newName.Trim();
     }
 }

@@ -7,10 +7,11 @@ public class SessionManagerTests
     private static readonly DateTimeOffset T0 = DateTimeOffset.Parse("2026-11-19T10:00:00+08:00");
 
     [Fact]
-    public void GapPolicyFlagsOnlyGapsOver30Seconds()
+    public void GapPolicyFlagsOnlyGapsOver15Minutes()
     {
-        Assert.False(GapPolicy.MaybeMissed(T0, T0.AddSeconds(29)));
-        Assert.True(GapPolicy.MaybeMissed(T0, T0.AddSeconds(31)));
+        Assert.False(GapPolicy.MaybeMissed(T0, T0.AddSeconds(31)));
+        Assert.False(GapPolicy.MaybeMissed(T0, T0.AddMinutes(15)));
+        Assert.True(GapPolicy.MaybeMissed(T0, T0.AddMinutes(15).AddSeconds(1)));
         Assert.False(GapPolicy.MaybeMissed(null, T0));
     }
 

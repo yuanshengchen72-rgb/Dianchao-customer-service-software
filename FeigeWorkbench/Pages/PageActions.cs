@@ -7,8 +7,8 @@ namespace FeigeWorkbench.Pages;
 /// <summary>在官方飞鸽页面里执行动作。回复仍由客服在页面里完成，这里只做“点开会话”“填入文字”。</summary>
 internal static class PageActions
 {
-    public static Task<PageResult> OpenConversationAsync(CoreWebView2 core, string nickname) =>
-        RunAsync(core, PageScript.BuildCall(PageScript.OpenConversation, nickname));
+    public static Task<PageResult> OpenConversationAsync(CoreWebView2 core, string nickname, bool skipIfDraft = false) =>
+        RunAsync(core, PageScript.BuildCallArgs(PageScript.OpenConversation, nickname, skipIfDraft));
 
     public static Task<PageResult> InsertTextAsync(CoreWebView2 core, string text) =>
         RunAsync(core, PageScript.BuildCall(PageScript.InsertText, text));

@@ -108,4 +108,39 @@ public sealed class EventPumpTests : IDisposable
         await run.WaitAsync(TimeSpan.FromSeconds(10));
         lock (inbox) Assert.Equal(1, inbox.Get("s1")!.WaitingBuyers);
     }
+
+    [Fact]
+    public async Task PureAllocationAlertsUiWhileAlreadyAnswered301BatchDoesNotRing()
+    {
+        var ch = EventChannel.Create();
+        var (pump, inbox, _) = Create(ch, TimeSpan.FromMilliseconds(80));
+        var alerted = new List<ChatMessageEvent>();
+        pump.Changed += (_, msgs) => { lock (alerted) alerted.AddRange(msgs); };
+
+        using var cts = new CancellationTokenSource();
+        var run = pump.RunAsync(cts.Token);
+
+        // 场景 A：301 补拉回一对已由人工回复的历史问答 -> 不应触发新消息响铃
+        await ch.Writer.WriteAsync(new ChatMessageEvent("s1", "c-old", "m1", SenderKind.Buyer, "老客", "在吗", 1000, T0, "tk"));
+        await ch.Writer.WriteAsync(new ChatMessageEvent("s1", "c-old", "m2", SenderKind.HumanAgent, "", "在的亲", 1000, T0.AddSeconds(5), "tk"));
+
+        // 场景 B：智能客服转人工接入但买家未再打第二句话 -> 必须立即提醒界面响铃与亮红标
+        await ch.Writer.WriteAsync(new ChatMessageEvent("s2", "c-new", "assign-9", SenderKind.System, "", "客服小贰接入", 1000,
+            T0.AddSeconds(10), "tk", OpensCountdown: true));
+
+        ch.Writer.Complete();
+        await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        lock (alerted)
+        {
+            var only = Assert.Single(alerted);
+            Assert.Equal("s2", only.ShopId);
+            Assert.Equal("assign-9", only.ServerMessageId);
+        }
+        lock (inbox)
+        {
+            Assert.Null(inbox.Get("s1"));
+            Assert.Equal(1, inbox.Get("s2")!.WaitingBuyers);
+        }
+    }
 }
